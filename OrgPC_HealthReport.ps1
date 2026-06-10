@@ -456,7 +456,7 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
     if ($perf.RAMStatus  -eq "CRITICAL") { $ramIssues   += "Available RAM critically low ($($perf.AvgRAMAvailGB) GB free during workload)"; $fitnessScore -= 25 }
     if ($perf.RAMStatus  -eq "WARNING")  { $ramIssues   += "Available RAM low ($($perf.AvgRAMAvailGB) GB free during workload)";            $fitnessScore -= 15 }
     if ($sysInfo.RAMTotal -lt 8)         { $ramIssues   += "Only $($sysInfo.RAMTotal) GB total RAM — critically insufficient for workload";  $fitnessScore -= 30 }
-    elseif ($sysInfo.RAMTotal -lt 16)    { $ramIssues   += "$($sysInfo.RAMTotal) GB total RAM — below recommended 16 GB for this workload"; $fitnessScore -= 15 }
+    elseif ($sysInfo.RAMTotal -lt 15.5)  { $ramIssues   += "$($sysInfo.RAMTotal) GB total RAM — below recommended 16 GB for this workload"; $fitnessScore -= 15 }
 
     # ── Crash/stability issues ──
     if ($crash.Summary.BSODs -gt 0)               { $crashIssues += "$($crash.Summary.BSODs) BSOD(s) in last 30 days";                $fitnessScore -= ($crash.Summary.BSODs * 15) }
