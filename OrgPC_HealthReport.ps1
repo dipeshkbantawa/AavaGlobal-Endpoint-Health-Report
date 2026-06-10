@@ -14,7 +14,9 @@ param(
     [ValidateSet("Full","CrashOnly","PerfOnly")]
     [string]$Mode = "Full",
     [switch]$Silent,
-    [string]$OutputFolder = "C:\PerfLogs"
+    [string]$OutputFolder = "\\10.10.15.10\Public\Esskay_Device_Health_Report",
+    [string]$NASUser     = "Administrator",
+    [string]$NASPassword = "YourPasswordHere"
 )
 
 # ── Requires elevation ──────────────────────────────────────────────────────
@@ -30,7 +32,21 @@ $PCName   = $env:COMPUTERNAME
 $User     = $env:USERNAME
 $DateTime = Get-Date -Format "yyyy-MM-dd_HH-mm"
 $ReportDate = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-$WeekAgo  = (Get-Date).AddDays(-7)
+$WeekAgo  = (Get-Date).AddDays(-30)
+
+if (-not (Test-Path $OutputFolder)) {
+    # Attempt to map NAS with stored credentials
+    $SecurePass = ConvertTo-SecureString $NASPassword -AsPlainText -Force
+    $Cred       = New-Object System.Management.Automation.PSCredential($NASUser, $SecurePass)
+    try {
+        New-PSDrive -Name "EsskayNAS" -PSProvider FileSystem -Root $OutputFolder -Credential $Cred -Persist -ErrorAction Stop | Out-Null
+        if (-not $Silent) { Write-Host "[*] Connected to NAS: $OutputFolder" -ForegroundColor Green }
+    } catch {
+        Write-Warning "Could not connect to NAS at $OutputFolder. Error: $_"
+        Write-Warning "Falling back to local folder: C:\PerfLogs"
+        $OutputFolder = "C:\PerfLogs"
+    }
+}
 
 if (-not (Test-Path $OutputFolder)) { New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null }
 
@@ -166,15 +182,39 @@ function Get-PerfSnapshot {
 # ─────────────────────────────────────────────────────────────────────────────
 function Get-WorkloadProcesses {
     $targets = @(
-        @{ Name="Outlook";    Process="OUTLOOK"       },
-        @{ Name="Edge";       Process="msedge"        },
-        @{ Name="NAV/BC";     Process="Microsoft.Dynamics.Nav.Client"; Alt="BusinessCentral" },
-        @{ Name="OneDrive";   Process="OneDrive"      },
-        @{ Name="Kaspersky";  Process="avp"           },
-        @{ Name="Word";       Process="WINWORD"       },
-        @{ Name="Excel";      Process="EXCEL"         },
-        @{ Name="Teams";      Process="ms-teams"      }
+        @{ Name="Outlook (Classic)"; Process="OUTLOOK";      Alt=$null },
+        @{ Name="Outlook (New)";     Process="olk";           Alt="Microsoft.Outlook" },
+        @{ Name="Edge";              Process="msedge";        Alt=$null },
+        @{ Name="Chrome";            Process="chrome";        Alt=$null },
+        @{ Name="NAV/BC";            Process="Microsoft.Dynamics.Nav.Client"; Alt="BusinessCentral" },
+        @{ Name="OneDrive";          Process="OneDrive";      Alt=$null },
+        @{ Name="Kaspersky";         Process="avp";           Alt=$null },
+        @{ Name="Word";              Process="WINWORD";       Alt=$null },
+        @{ Name="Excel";             Process="EXCEL";         Alt=$null },
+        @{ Name="Teams";             Process="ms-teams";      Alt=$null },
+        @{ Name="Adobe Acrobat";     Process="Acrobat";       Alt="AcroRd32" },
+        @{ Name="FACT ERP";          Process="FACTERPNG";     Alt="FACT" }
     )
+
+    # Build a WMI CPU% map per process name (snapshot, two samples 1s apart)
+    $wmiProcs1 = Get-CimInstance Win32_PerfRawData_PerfProc_Process -ErrorAction SilentlyContinue |
+                 Select-Object Name, PercentProcessorTime, Timestamp_Sys100NS
+    Start-Sleep -Milliseconds 1000
+    $wmiProcs2 = Get-CimInstance Win32_PerfRawData_PerfProc_Process -ErrorAction SilentlyContinue |
+                 Select-Object Name, PercentProcessorTime, Timestamp_Sys100NS
+
+    $cpuPctMap = @{}
+    foreach ($p2 in $wmiProcs2) {
+        $p1 = $wmiProcs1 | Where-Object { $_.Name -eq $p2.Name } | Select-Object -First 1
+        if ($p1 -and ($p2.Timestamp_Sys100NS - $p1.Timestamp_Sys100NS) -gt 0) {
+            $delta     = $p2.PercentProcessorTime - $p1.PercentProcessorTime
+            $timeDelta = $p2.Timestamp_Sys100NS   - $p1.Timestamp_Sys100NS
+            $pct = [math]::Round(($delta / $timeDelta) * 100, 1)
+            $baseName = ($p2.Name -replace '#\d+$','').ToLower()
+            if (-not $cpuPctMap.ContainsKey($baseName)) { $cpuPctMap[$baseName] = 0 }
+            $cpuPctMap[$baseName] += $pct
+        }
+    }
 
     $results = foreach ($t in $targets) {
         $procs = Get-Process -Name $t.Process -ErrorAction SilentlyContinue
@@ -182,23 +222,58 @@ function Get-WorkloadProcesses {
             $procs = Get-Process -Name $t.Alt -ErrorAction SilentlyContinue
         }
         if ($procs) {
-            $totalCPU = [math]::Round(($procs | Measure-Object CPU -Sum).Sum, 1)
             $totalRAM = [math]::Round(($procs | Measure-Object WorkingSet -Sum).Sum / 1MB, 0)
             $count    = $procs.Count
+
+            # CPU % from WMI map — sum all matching process name variants
+            $procKeyBase = $t.Process.ToLower()
+            $cpuPct = [math]::Round(($cpuPctMap.GetEnumerator() |
+                Where-Object { $_.Key -match "^$([regex]::Escape($procKeyBase))" } |
+                Measure-Object Value -Sum).Sum, 1)
+            if ($cpuPct -lt 0) { $cpuPct = 0 }
+
+            # Outlook version detail
+            $statusLabel = "Running"
+            if ($t.Name -eq "Outlook (Classic)") {
+                $exePath = ($procs | Select-Object -First 1).Path
+                $version = if ($exePath -and (Test-Path $exePath)) {
+                    (Get-Item $exePath -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+                } else { "Unknown" }
+                $statusLabel = "Running — v$version"
+            }
+            if ($t.Name -eq "Outlook (New)") {
+                $statusLabel = "Running — New Outlook"
+            }
+            if ($t.Name -eq "Adobe Acrobat") {
+                $exePath = ($procs | Select-Object -First 1).Path
+                $version = if ($exePath -and (Test-Path $exePath)) {
+                    (Get-Item $exePath -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
+                } else { "Unknown" }
+                # Distinguish Reader vs Pro
+                $prodName = if ($exePath -and (Test-Path $exePath)) {
+                    (Get-Item $exePath -ErrorAction SilentlyContinue).VersionInfo.ProductName
+                } else { "Acrobat" }
+                $edition = if ($prodName -match "Reader") { "Reader" } else { "Pro" }
+                $statusLabel = "Running — $edition v$version"
+            }
+            if ($t.Name -eq "FACT ERP") {
+                $statusLabel = "Running — FACT ERP"
+            }
+
             [PSCustomObject]@{
                 App      = $t.Name
                 Running  = $true
                 Instances= $count
-                CPU_s    = $totalCPU
+                CPU_Pct  = $cpuPct
                 RAM_MB   = $totalRAM
-                Status   = "Running"
+                Status   = $statusLabel
             }
         } else {
             [PSCustomObject]@{
                 App      = $t.Name
                 Running  = $false
                 Instances= 0
-                CPU_s    = 0
+                CPU_Pct  = 0
                 RAM_MB   = 0
                 Status   = "Not Running"
             }
@@ -209,14 +284,18 @@ function Get-WorkloadProcesses {
     $edgeProcs = Get-Process -Name "msedge" -ErrorAction SilentlyContinue
     $edgeTabCount = if ($edgeProcs) { ($edgeProcs | Where-Object { $_.MainWindowTitle -ne "" }).Count } else { 0 }
 
-    return @{ Processes = $results; EdgeTabs = $edgeTabCount }
+    # Chrome tab count estimate
+    $chromeProcs = Get-Process -Name "chrome" -ErrorAction SilentlyContinue
+    $chromeTabCount = if ($chromeProcs) { ($chromeProcs | Where-Object { $_.MainWindowTitle -ne "" }).Count } else { 0 }
+
+    return @{ Processes = $results; EdgeTabs = $edgeTabCount; ChromeTabs = $chromeTabCount }
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SECTION 4 — WEEKLY CRASH & RESOURCE FAILURE EVENTS
+# SECTION 4 — MONTHLY CRASH & RESOURCE FAILURE EVENTS (Last 30 Days)
 # ─────────────────────────────────────────────────────────────────────────────
 function Get-WeeklyCrashReport {
-    if (-not $Silent) { Write-Host "[*] Scanning Event Logs for last 7 days..." -ForegroundColor Cyan }
+    if (-not $Silent) { Write-Host "[*] Scanning Event Logs for last 30 days..." -ForegroundColor Cyan }
 
     $events = @()
 
@@ -358,28 +437,64 @@ function Get-WeeklyCrashReport {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SECTION 5 — OVERALL HEALTH VERDICT
+# SECTION 5 — OVERALL HEALTH VERDICT + 2-YEAR FITNESS ASSESSMENT
 # ─────────────────────────────────────────────────────────────────────────────
 function Get-HealthVerdict($perf, $crash, $sysInfo) {
-    $issues = @()
+    $issues       = @()
+    $ramIssues    = @()
+    $crashIssues  = @()
+    $perfIssues   = @()
+    $fitnessScore = 100   # start at 100, deduct per problem
 
-    if ($perf.CPUStatus  -eq "CRITICAL") { $issues += "CPU critically overloaded ($($perf.AvgCPUPct)%)" }
-    if ($perf.CPUStatus  -eq "WARNING")  { $issues += "CPU under high load ($($perf.AvgCPUPct)%)" }
-    if ($perf.RAMStatus  -eq "CRITICAL") { $issues += "RAM critically low ($($perf.AvgRAMAvailGB) GB free)" }
-    if ($perf.RAMStatus  -eq "WARNING")  { $issues += "RAM low ($($perf.AvgRAMAvailGB) GB free)" }
-    if ($perf.DiskStatus -eq "CRITICAL") { $issues += "Disk queue critically high ($($perf.AvgDiskQueue))" }
-    if ($perf.DiskStatus -eq "WARNING")  { $issues += "Disk queue elevated ($($perf.AvgDiskQueue))" }
-    if ($sysInfo.RAMTotal -lt 16)        { $issues += "Total RAM below 16GB ($($sysInfo.RAMTotal) GB) — insufficient for workload" }
-    if ($crash.Summary.BSODs -gt 0)              { $issues += "$($crash.Summary.BSODs) BSOD(s) in last 7 days" }
-    if ($crash.Summary.UnexpectedShutdowns -gt 0) { $issues += "$($crash.Summary.UnexpectedShutdowns) unexpected shutdown(s) in last 7 days" }
-    if ($crash.Summary.LowMemoryWarnings -gt 0)   { $issues += "$($crash.Summary.LowMemoryWarnings) low memory warning(s) in last 7 days" }
-    if ($crash.Summary.AppHangs -gt 0)            { $issues += "$($crash.Summary.AppHangs) application hang(s) in last 7 days" }
+    # ── Performance issues ──
+    if ($perf.CPUStatus  -eq "CRITICAL") { $perfIssues  += "CPU critically overloaded ($($perf.AvgCPUPct)%)";         $fitnessScore -= 20 }
+    if ($perf.CPUStatus  -eq "WARNING")  { $perfIssues  += "CPU under high load ($($perf.AvgCPUPct)%)";               $fitnessScore -= 10 }
+    if ($perf.DiskStatus -eq "CRITICAL") { $perfIssues  += "Disk queue critically high ($($perf.AvgDiskQueue))";      $fitnessScore -= 20 }
+    if ($perf.DiskStatus -eq "WARNING")  { $perfIssues  += "Disk queue elevated ($($perf.AvgDiskQueue))";             $fitnessScore -= 10 }
 
-    if ($issues.Count -eq 0) { return @{ Verdict = "PASS"; Color = "#27ae60"; Issues = @() } }
-    elseif ($issues | Where-Object { $_ -match "CRITICAL|BSOD|unexpected" }) {
-        return @{ Verdict = "FAIL"; Color = "#e74c3c"; Issues = $issues }
+    # ── RAM issues ──
+    if ($perf.RAMStatus  -eq "CRITICAL") { $ramIssues   += "Available RAM critically low ($($perf.AvgRAMAvailGB) GB free during workload)"; $fitnessScore -= 25 }
+    if ($perf.RAMStatus  -eq "WARNING")  { $ramIssues   += "Available RAM low ($($perf.AvgRAMAvailGB) GB free during workload)";            $fitnessScore -= 15 }
+    if ($sysInfo.RAMTotal -lt 8)         { $ramIssues   += "Only $($sysInfo.RAMTotal) GB total RAM — critically insufficient for workload";  $fitnessScore -= 30 }
+    elseif ($sysInfo.RAMTotal -lt 16)    { $ramIssues   += "$($sysInfo.RAMTotal) GB total RAM — below recommended 16 GB for this workload"; $fitnessScore -= 15 }
+
+    # ── Crash/stability issues ──
+    if ($crash.Summary.BSODs -gt 0)               { $crashIssues += "$($crash.Summary.BSODs) BSOD(s) in last 30 days";                $fitnessScore -= ($crash.Summary.BSODs * 15) }
+    if ($crash.Summary.UnexpectedShutdowns -gt 0)  { $crashIssues += "$($crash.Summary.UnexpectedShutdowns) unexpected shutdown(s) in last 30 days"; $fitnessScore -= ($crash.Summary.UnexpectedShutdowns * 10) }
+    if ($crash.Summary.LowMemoryWarnings -gt 0)    { $crashIssues += "$($crash.Summary.LowMemoryWarnings) low memory warning(s) in last 30 days";    $fitnessScore -= ($crash.Summary.LowMemoryWarnings * 5) }
+    if ($crash.Summary.AppHangs -gt 0)             { $crashIssues += "$($crash.Summary.AppHangs) application hang(s) in last 30 days";              $fitnessScore -= ($crash.Summary.AppHangs * 3) }
+    if ($crash.Summary.DiskErrors -gt 0)           { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in last 30 days";                  $fitnessScore -= ($crash.Summary.DiskErrors * 8) }
+
+    $fitnessScore = [Math]::Max(0, $fitnessScore)
+    $issues = $perfIssues + $ramIssues + $crashIssues
+
+    # ── 2-Year fitness rating ──
+    $twoYearRating = if ($fitnessScore -ge 85) {
+        @{ Label="✅ FIT FOR 2 YEARS";       Color="#27ae60"; Detail="Device performs well under current workload. No major upgrades needed for the next 2 years." }
+    } elseif ($fitnessScore -ge 65) {
+        @{ Label="⚠️ MARGINAL — MONITOR";    Color="#e67e22"; Detail="Device can handle current workload but shows strain. RAM upgrade or SSD replacement recommended within 12 months to remain viable for 2 years." }
+    } elseif ($fitnessScore -ge 40) {
+        @{ Label="🔴 NEEDS UPGRADE SOON";    Color="#e67e22"; Detail="Device is struggling under current workload. Upgrade RAM and/or storage within 6 months. Not recommended for 2-year planning without intervention." }
     } else {
-        return @{ Verdict = "NEEDS ATTENTION"; Color = "#e67e22"; Issues = $issues }
+        @{ Label="❌ REPLACE — NOT VIABLE";  Color="#e74c3c"; Detail="Device cannot sustain current workload reliably. Frequent crashes or critically low resources indicate this device should be prioritised for replacement." }
+    }
+
+    # ── Top-level verdict ──
+    $verdict = if ($issues.Count -eq 0) { "PASS" }
+               elseif ($fitnessScore -lt 50 -or ($crashIssues | Where-Object { $_ -match "BSOD|unexpected" })) { "FAIL" }
+               else { "NEEDS ATTENTION" }
+
+    $color = switch ($verdict) { "PASS" { "#27ae60" } "FAIL" { "#e74c3c" } default { "#e67e22" } }
+
+    return @{
+        Verdict        = $verdict
+        Color          = $color
+        Issues         = $issues
+        PerfIssues     = $perfIssues
+        RAMIssues      = $ramIssues
+        CrashIssues    = $crashIssues
+        FitnessScore   = $fitnessScore
+        TwoYearRating  = $twoYearRating
     }
 }
 
@@ -389,17 +504,14 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
 function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
 
     function StatusBadge($status) {
-        $color = switch ($status) {
-            "OK"       { "#27ae60" }
-            "WARNING"  { "#e67e22" }
-            "CRITICAL" { "#e74c3c" }
-            "PASS"     { "#27ae60" }
-            "FAIL"     { "#e74c3c" }
-            "NEEDS ATTENTION" { "#e67e22" }
-            "Running"  { "#27ae60" }
-            "Not Running" { "#95a5a6" }
-            default    { "#7f8c8d" }
-        }
+        $color = if     ($status -match "^Running")    { "#27ae60" }
+                 elseif ($status -eq "WARNING")        { "#e67e22" }
+                 elseif ($status -eq "CRITICAL")       { "#e74c3c" }
+                 elseif ($status -eq "PASS")           { "#27ae60" }
+                 elseif ($status -eq "FAIL")           { "#e74c3c" }
+                 elseif ($status -eq "NEEDS ATTENTION"){ "#e67e22" }
+                 elseif ($status -eq "Not Running")    { "#95a5a6" }
+                 else                                  { "#7f8c8d" }
         return "<span style='background:$color;color:white;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:bold'>$status</span>"
     }
 
@@ -424,20 +536,56 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
             </td></tr>"
     }
 
-    # Process rows
-    $procRows = ""
+    # Process rows — CPU as % with mini bar + grand totals
+    $procRows    = ""
+    $totalCPUAll = 0
+    $totalRAMAll = 0
     foreach ($p in $workload.Processes) {
-        $badge = StatusBadge $p.Status
-        $ramStr = if ($p.Running) { "$($p.RAM_MB) MB" } else { "—" }
-        $cpuStr = if ($p.Running) { "$($p.CPU_s)s" } else { "—" }
-        $instStr= if ($p.Running) { $p.Instances } else { "—" }
+        $badge   = StatusBadge $p.Status
+        $ramStr  = if ($p.Running) { "$($p.RAM_MB) MB" } else { "—" }
+        $instStr = if ($p.Running) { $p.Instances }      else { "—" }
+
+        if ($p.Running) {
+            $totalCPUAll += $p.CPU_Pct
+            $totalRAMAll += $p.RAM_MB
+            $cpuBarW  = [Math]::Min($p.CPU_Pct, 100)
+            $cpuColor = if ($p.CPU_Pct -ge 40) { "#e74c3c" } elseif ($p.CPU_Pct -ge 20) { "#e67e22" } else { "#27ae60" }
+            $cpuStr   = "<div style='display:flex;align-items:center;gap:6px'>
+                <div style='background:#ecf0f1;border-radius:4px;height:12px;width:80px;flex-shrink:0'>
+                  <div style='background:$cpuColor;width:$($cpuBarW)%;height:100%;border-radius:4px'></div>
+                </div>
+                <span style='font-size:12px'>$($p.CPU_Pct)%</span></div>"
+        } else {
+            $cpuStr = "—"
+        }
+
         $procRows += "<tr>
             <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$($p.App)</td>
             <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$badge</td>
-            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$instStr</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;text-align:center'>$instStr</td>
             <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$cpuStr</td>
             <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$ramStr</td></tr>"
     }
+
+    # Grand total row
+    $gtCPUCap  = [Math]::Min($totalCPUAll, 100)
+    $gtCPUColor= if ($totalCPUAll -ge 80) { "#e74c3c" } elseif ($totalCPUAll -ge 50) { "#e67e22" } else { "#27ae60" }
+    $gtRAMColor= if ($totalRAMAll -ge ($sysInfo.RAMTotal * 1024 * 0.85)) { "#e74c3c" } elseif ($totalRAMAll -ge ($sysInfo.RAMTotal * 1024 * 0.65)) { "#e67e22" } else { "#27ae60" }
+    $gtRAMPct  = if ($sysInfo.RAMTotal -gt 0) { [math]::Round(($totalRAMAll / ($sysInfo.RAMTotal * 1024)) * 100, 1) } else { 0 }
+    $procRows  += "<tr style='background:#f0f4ff;font-weight:bold'>
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9' colspan='2'>📊 GRAND TOTAL — All Monitored Apps</td>
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9;text-align:center'>—</td>
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9'>
+            <div style='display:flex;align-items:center;gap:6px'>
+                <div style='background:#ecf0f1;border-radius:4px;height:14px;width:80px;flex-shrink:0'>
+                  <div style='background:$gtCPUColor;width:$($gtCPUCap)%;height:100%;border-radius:4px'></div>
+                </div>
+                <span style='color:$gtCPUColor'>$($totalCPUAll)% utilized</span>
+            </div>
+        </td>
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9;color:$gtRAMColor'>
+            $($totalRAMAll) MB &nbsp;<span style='font-weight:normal;font-size:12px'>($gtRAMPct% of $($sysInfo.RAMTotal) GB total)</span>
+        </td></tr>"
 
     # Crash rows
     $crashRows = ""
@@ -460,15 +608,8 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
             <td style='padding:6px 10px;border-bottom:1px solid #ecf0f1;font-size:11px;color:#555'>$shortMsg</td></tr>"
     }
     if ($crash.Events.Count -eq 0) {
-        $crashRows = "<tr><td colspan='4' style='padding:20px;text-align:center;color:#27ae60;font-weight:bold'>✓ No crash or resource-failure events found in the last 7 days</td></tr>"
+        $crashRows = "<tr><td colspan='4' style='padding:20px;text-align:center;color:#27ae60;font-weight:bold'>✓ No crash or resource-failure events found in the last 30 days</td></tr>"
     }
-
-    # Verdict issues
-    $issueHTML = ""
-    foreach ($iss in $verdict.Issues) {
-        $issueHTML += "<li style='margin:4px 0'>$iss</li>"
-    }
-    if ($issueHTML -eq "") { $issueHTML = "<li style='color:#27ae60'>No issues detected</li>" }
 
     # Summary cards
     $summaryCards = @(
@@ -524,7 +665,40 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
   <!-- VERDICT -->
   <div class="verdict-box" style="background:$($verdict.Color)">
     <h2 style="margin:0 0 8px 0;color:white;font-size:20px">Overall Health: $($verdict.Verdict)</h2>
-    <ul style="margin:8px 0 0 0;padding-left:20px">$issueHTML</ul>
+    $(if ($verdict.PerfIssues.Count -gt 0) {
+        "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>⚡ Performance:</p><ul style='margin:2px 0 6px 0;padding-left:20px'>" +
+        ($verdict.PerfIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join "" +
+        "</ul>"
+    })
+    $(if ($verdict.RAMIssues.Count -gt 0) {
+        "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>🧠 Memory:</p><ul style='margin:2px 0 6px 0;padding-left:20px'>" +
+        ($verdict.RAMIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join "" +
+        "</ul>"
+    })
+    $(if ($verdict.CrashIssues.Count -gt 0) {
+        "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>🚨 Stability (last 30 days):</p><ul style='margin:2px 0 6px 0;padding-left:20px'>" +
+        ($verdict.CrashIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join "" +
+        "</ul>"
+    })
+    $(if ($verdict.Issues.Count -eq 0) { "<ul style='margin:8px 0 0 0;padding-left:20px'><li style='color:white'>No issues detected</li></ul>" })
+  </div>
+
+  <!-- 2-YEAR FITNESS -->
+  <div style="background:white;border-radius:12px;padding:20px 28px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,0.06);border-left:6px solid $($verdict.TwoYearRating.Color)">
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+      <div>
+        <div style="font-size:13px;color:#7f8c8d;margin-bottom:4px">2-YEAR HEAVY WORKLOAD FITNESS</div>
+        <div style="font-size:20px;font-weight:bold;color:$($verdict.TwoYearRating.Color)">$($verdict.TwoYearRating.Label)</div>
+        <div style="font-size:13px;color:#555;margin-top:6px;max-width:700px">$($verdict.TwoYearRating.Detail)</div>
+      </div>
+      <div style="margin-left:auto;text-align:center;min-width:90px">
+        <div style="font-size:38px;font-weight:bold;color:$($verdict.TwoYearRating.Color)">$($verdict.FitnessScore)</div>
+        <div style="font-size:11px;color:#7f8c8d">FITNESS SCORE / 100</div>
+        <div style="background:#ecf0f1;border-radius:6px;height:8px;margin-top:6px">
+          <div style="background:$($verdict.TwoYearRating.Color);width:$($verdict.FitnessScore)%;height:100%;border-radius:6px"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- SYSTEM INFO -->
@@ -572,22 +746,22 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
   <!-- OFFICE WORKLOAD PROCESSES -->
   <div class="section">
     <h2>💼 Office Workload Processes</h2>
-    <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">Edge estimated open windows: <strong>$($workload.EdgeTabs)</strong></p>
+    <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">Edge estimated open windows: <strong>$($workload.EdgeTabs)</strong> &nbsp;|&nbsp; Chrome estimated open windows: <strong>$($workload.ChromeTabs)</strong></p>
     <table>
-      <tr><th>Application</th><th>Status</th><th>Instances</th><th>CPU Time (s)</th><th>RAM Usage</th></tr>
+      <tr><th>Application</th><th>Status</th><th>Instances</th><th>CPU %</th><th>RAM Usage</th></tr>
       $procRows
     </table>
   </div>
 
   <!-- WEEKLY CRASH SUMMARY CARDS -->
   <div class="section">
-    <h2>🚨 Weekly Crash &amp; Resource Failure Summary (Last 7 Days)</h2>
+    <h2>🚨 Monthly Crash &amp; Resource Failure Summary (Last 30 Days)</h2>
     <div class="cards">$cardHTML</div>
   </div>
 
   <!-- CRASH EVENT LOG -->
   <div class="section">
-    <h2>📋 Crash &amp; Failure Event Log (Last 7 Days — up to 50 shown)</h2>
+    <h2>📋 Crash &amp; Failure Event Log (Last 30 Days — up to 50 shown)</h2>
     <table>
       <tr><th>Time</th><th>Category</th><th>Source</th><th>Description</th></tr>
       $crashRows
@@ -625,7 +799,7 @@ $perf = if ($Mode -ne "CrashOnly") {
     }
 }
 
-$workloadData = if ($Mode -ne "CrashOnly") { Get-WorkloadProcesses } else { @{ Processes=@(); EdgeTabs=0 } }
+$workloadData = if ($Mode -ne "CrashOnly") { Get-WorkloadProcesses } else { @{ Processes=@(); EdgeTabs=0; ChromeTabs=0 } }
 $crashData    = if ($Mode -ne "PerfOnly")  { Get-WeeklyCrashReport } else { @{ Events=@(); Summary=[PSCustomObject]@{TotalEvents=0;BSODs=0;UnexpectedShutdowns=0;LowMemoryWarnings=0;AppHangs=0;DiskErrors=0;AppCrashes=0;SystemErrors=0} } }
 $verdict      = Get-HealthVerdict $perf $crashData $sysInfo
 
@@ -645,11 +819,11 @@ if ($Mode -ne "CrashOnly") {
         DiskRead_MBs    = $perf.DiskReadMBs
         DiskWrite_MBs   = $perf.DiskWriteMBs
         Verdict         = $verdict.Verdict
-        BSODs_7d        = $crashData.Summary.BSODs
-        Shutdowns_7d    = $crashData.Summary.UnexpectedShutdowns
-        LowMem_7d       = $crashData.Summary.LowMemoryWarnings
-        AppHangs_7d     = $crashData.Summary.AppHangs
-        DiskErrors_7d   = $crashData.Summary.DiskErrors
+        BSODs_30d        = $crashData.Summary.BSODs
+        Shutdowns_30d    = $crashData.Summary.UnexpectedShutdowns
+        LowMem_30d       = $crashData.Summary.LowMemoryWarnings
+        AppHangs_30d     = $crashData.Summary.AppHangs
+        DiskErrors_30d   = $crashData.Summary.DiskErrors
     } | Export-Csv -Path $CSVFile -NoTypeInformation -Force
 }
 
