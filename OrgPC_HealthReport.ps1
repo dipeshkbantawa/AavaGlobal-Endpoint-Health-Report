@@ -458,12 +458,13 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
     if ($sysInfo.RAMTotal -lt 8)         { $ramIssues   += "Only $($sysInfo.RAMTotal) GB total RAM — critically insufficient for workload";  $fitnessScore -= 30 }
     elseif ($sysInfo.RAMTotal -lt 15.5)  { $ramIssues   += "$($sysInfo.RAMTotal) GB total RAM — below recommended 16 GB for this workload"; $fitnessScore -= 15 }
 
-    # ── Crash/stability issues ──
-    if ($crash.Summary.BSODs -gt 0)               { $crashIssues += "$($crash.Summary.BSODs) BSOD(s) in last 30 days";                $fitnessScore -= ($crash.Summary.BSODs * 15) }
-    if ($crash.Summary.UnexpectedShutdowns -gt 0)  { $crashIssues += "$($crash.Summary.UnexpectedShutdowns) unexpected shutdown(s) in last 30 days"; $fitnessScore -= ($crash.Summary.UnexpectedShutdowns * 10) }
-    if ($crash.Summary.LowMemoryWarnings -gt 0)    { $crashIssues += "$($crash.Summary.LowMemoryWarnings) low memory warning(s) in last 30 days";    $fitnessScore -= ($crash.Summary.LowMemoryWarnings * 5) }
-    if ($crash.Summary.AppHangs -gt 0)             { $crashIssues += "$($crash.Summary.AppHangs) application hang(s) in last 30 days";              $fitnessScore -= ($crash.Summary.AppHangs * 3) }
-    if ($crash.Summary.DiskErrors -gt 0)           { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in last 30 days";                  $fitnessScore -= ($crash.Summary.DiskErrors * 8) }
+    # ── Crash/stability issues — hardware-relevant only ──
+    # BSODs and disk errors affect HW sustainability; app crashes and power outages do NOT
+    if ($crash.Summary.BSODs -gt 0)               { $crashIssues += "$($crash.Summary.BSODs) system crash(es) in last 30 days";       $fitnessScore -= ($crash.Summary.BSODs * 15) }
+    if ($crash.Summary.LowMemoryWarnings -gt 0)    { $crashIssues += "$($crash.Summary.LowMemoryWarnings) low memory warning(s) in last 30 days"; $fitnessScore -= ($crash.Summary.LowMemoryWarnings * 5) }
+    if ($crash.Summary.AppHangs -gt 0)             { $crashIssues += "$($crash.Summary.AppHangs) application hang(s) due to resource exhaustion in last 30 days"; $fitnessScore -= ($crash.Summary.AppHangs * 3) }
+    if ($crash.Summary.DiskErrors -gt 0)           { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in last 30 days";     $fitnessScore -= ($crash.Summary.DiskErrors * 8) }
+    # Power outages and app crashes are informational only — not scored against device hardware
 
     $fitnessScore = [Math]::Max(0, $fitnessScore)
     $issues = $perfIssues + $ramIssues + $crashIssues
@@ -479,10 +480,21 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
         @{ Label="❌ REPLACE — NOT VIABLE";  Color="#e74c3c"; Detail="Device cannot sustain current workload reliably. Frequent crashes or critically low resources indicate this device should be prioritised for replacement." }
     }
 
-    # ── Top-level verdict ──
+    # ── Top-level verdict — only hardware/resource issues trigger FAIL ──
     $verdict = if ($issues.Count -eq 0) { "PASS" }
-               elseif ($fitnessScore -lt 50 -or ($crashIssues | Where-Object { $_ -match "BSOD|unexpected" })) { "FAIL" }
+               elseif ($fitnessScore -lt 50 -or ($crashIssues | Where-Object { $_ -match "system crash|disk error" })) { "FAIL" }
                else { "NEEDS ATTENTION" }
+
+    # ── Hardware upgrade recommendation ──
+    $hwRecs = @()
+    if ($sysInfo.RAMTotal -lt 15.5)         { $hwRecs += "RAM: Upgrade to 16 GB minimum / 32 GB recommended" }
+    elseif ($sysInfo.RAMTotal -lt 24)       { $hwRecs += "RAM: Upgrade from $($sysInfo.RAMTotal) GB to 32 GB recommended for sustained workload" }
+    if ($perf.DiskStatus -ne "OK" -or $crash.Summary.DiskErrors -gt 0) {
+        $hwRecs += "Storage: Replace HDD with SATA SSD (min 256 GB) → upgrade path: SATA SSD → NVMe SSD for best performance"
+    }
+    if ($perf.RAMStatus -eq "CRITICAL" -and $sysInfo.RAMTotal -ge 15.5) {
+        $hwRecs += "RAM: Available RAM critically low under workload — upgrade to 32 GB even though 16 GB installed"
+    }
 
     $color = switch ($verdict) { "PASS" { "#27ae60" } "FAIL" { "#e74c3c" } default { "#e67e22" } }
 
@@ -495,6 +507,7 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
         CrashIssues    = $crashIssues
         FitnessScore   = $fitnessScore
         TwoYearRating  = $twoYearRating
+        HWRecommendations = $hwRecs
     }
 }
 
@@ -700,6 +713,27 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
       </div>
     </div>
   </div>
+
+  <!-- HARDWARE UPGRADE RECOMMENDATIONS -->
+  $(if ($verdict.HWRecommendations.Count -gt 0) {
+    $hwItems = ($verdict.HWRecommendations | ForEach-Object {
+        $icon = if ($_ -match "RAM") { "🧠" } elseif ($_ -match "Storage|SSD|NVMe|HDD") { "💾" } else { "🔧" }
+        "<div style='display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #ecf0f1'>
+           <span style='font-size:18px'>$icon</span>
+           <span style='font-size:13px;color:#2c3e50;line-height:1.5'>$_</span>
+         </div>"
+    }) -join ""
+    "<div style='background:white;border-radius:12px;padding:20px 28px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,0.06);border-left:6px solid #e67e22'>
+       <h3 style='margin:0 0 12px 0;font-size:15px;color:#e67e22'>🔧 Hardware Upgrade Recommendations</h3>
+       $hwItems
+       <div style='margin-top:12px;font-size:11px;color:#7f8c8d'>Upgrade priority: RAM first → SATA SSD → NVMe SSD for best cost-performance outcome</div>
+     </div>"
+  } else {
+    "<div style='background:white;border-radius:12px;padding:16px 28px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,0.06);border-left:6px solid #27ae60'>
+       <span style='color:#27ae60;font-weight:bold'>✅ No hardware upgrades required</span>
+       <span style='color:#7f8c8d;font-size:13px;margin-left:8px'>Device meets hardware requirements for current workload</span>
+     </div>"
+  })
 
   <!-- SYSTEM INFO -->
   <div class="section">
