@@ -200,18 +200,32 @@ function Get-PerfSnapshot {
     $avgDiskQ    = Avg $diskQSamples
     $maxDiskQ    = Max $diskQSamples
     $avgDiskPct  = Avg $diskPctT
-    $avgDiskR    = [math]::Round((Avg $diskRSamples) / 1MB, 2)
-    $avgDiskW    = [math]::Round((Avg $diskWSamples) / 1MB, 2)
-    $avgLatR     = [math]::Round((Avg $diskAvgR) * 1000, 2)   # ms
-    $avgLatW     = [math]::Round((Avg $diskAvgW) * 1000, 2)   # ms
-    $avgPage     = [math]::Round(Avg $pageSec, 0)
-    $avgPageF    = [math]::Round(Avg $pageFault, 0)
-    $avgCommPct  = [math]::Round(Avg $commitPct, 1)
-    $avgNetMB    = [math]::Round((Avg $netTotal) / 1MB, 2)
-    $avgNetRxMB  = [math]::Round((Avg $netRx) / 1MB, 2)
-    $avgNetTxMB  = [math]::Round((Avg $netTx) / 1MB, 2)
-    $avgCtx      = [math]::Round(Avg $ctxSwitch, 0)
-    $avgSysQ     = [math]::Round(Avg $sysQLen, 2)
+
+    $_avgDiskR   = Avg $diskRSamples
+    $_avgDiskW   = Avg $diskWSamples
+    $_avgLatR    = Avg $diskAvgR
+    $_avgLatW    = Avg $diskAvgW
+    $_avgPage    = Avg $pageSec
+    $_avgPageF   = Avg $pageFault
+    $_avgCommPct = Avg $commitPct
+    $_avgNetMB   = Avg $netTotal
+    $_avgNetRx   = Avg $netRx
+    $_avgNetTx   = Avg $netTx
+    $_avgCtx     = Avg $ctxSwitch
+    $_avgSysQ    = Avg $sysQLen
+
+    $avgDiskR    = [math]::Round($_avgDiskR / 1MB, 2)
+    $avgDiskW    = [math]::Round($_avgDiskW / 1MB, 2)
+    $avgLatR     = [math]::Round($_avgLatR * 1000, 2)   # ms
+    $avgLatW     = [math]::Round($_avgLatW * 1000, 2)   # ms
+    $avgPage     = [math]::Round($_avgPage, 0)
+    $avgPageF    = [math]::Round($_avgPageF, 0)
+    $avgCommPct  = [math]::Round($_avgCommPct, 1)
+    $avgNetMB    = [math]::Round($_avgNetMB / 1MB, 2)
+    $avgNetRxMB  = [math]::Round($_avgNetRx / 1MB, 2)
+    $avgNetTxMB  = [math]::Round($_avgNetTx / 1MB, 2)
+    $avgCtx      = [math]::Round($_avgCtx, 0)
+    $avgSysQ     = [math]::Round($_avgSysQ, 2)
     $avgRAMGB    = [math]::Round($avgRAMMB / 1024, 2)
     $minRAMGB    = [math]::Round($minRAMMB / 1024, 2)
 
