@@ -1,7 +1,7 @@
 # =============================================================================
 # OrgPC Health & Performance Monitor
-# Covers: M365 / Edge / NAV / Kaspersky / OneDrive workload scenario
-# Generates: Live performance snapshot + Weekly crash/resource failure report
+# Covers: M365 / Edge / FACTENG / Kaspersky / OneDrive workload scenario
+# Generates: Live performance snapshot (30 min) + Monthly crash/resource report
 # Run As: Administrator
 # Usage:
 #   Full report     : .\OrgPC_HealthReport.ps1
@@ -113,67 +113,181 @@ function Get-SystemInfo {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SECTION 2 — LIVE PERFORMANCE SNAPSHOT (30-second sample)
+# SECTION 2 — LIVE PERFORMANCE SNAPSHOT (30-minute sample)
 # ─────────────────────────────────────────────────────────────────────────────
 function Get-PerfSnapshot {
-    if (-not $Silent) { Write-Host "`n[*] Collecting performance data (30 seconds)..." -ForegroundColor Cyan }
+    if (-not $Silent) {
+        Write-Host "`n[*] Collecting performance data for 30 minutes..." -ForegroundColor Cyan
+        Write-Host "    Sampling every 3 seconds (600 samples). Please keep workload active." -ForegroundColor DarkCyan
+    }
 
+    # ── Core perfmon counters ─────────────────────────────────────────────────
     $counters = @(
         '\Processor(_Total)\% Processor Time',
+        '\Processor(_Total)\% Privileged Time',
+        '\Processor(_Total)\% User Time',
+        '\Processor(_Total)\Interrupts/sec',
         '\Memory\Available MBytes',
         '\Memory\Pages/sec',
+        '\Memory\Page Faults/sec',
+        '\Memory\Pool Nonpaged Bytes',
+        '\Memory\Committed Bytes',
+        '\Memory\% Committed Bytes In Use',
         '\PhysicalDisk(_Total)\Current Disk Queue Length',
         '\PhysicalDisk(_Total)\Disk Read Bytes/sec',
         '\PhysicalDisk(_Total)\Disk Write Bytes/sec',
+        '\PhysicalDisk(_Total)\% Disk Time',
+        '\PhysicalDisk(_Total)\Avg. Disk sec/Read',
+        '\PhysicalDisk(_Total)\Avg. Disk sec/Write',
         '\System\Processor Queue Length',
-        '\Network Interface(*)\Bytes Total/sec'
+        '\System\Context Switches/sec',
+        '\Network Interface(*)\Bytes Total/sec',
+        '\Network Interface(*)\Bytes Received/sec',
+        '\Network Interface(*)\Bytes Sent/sec'
     )
 
-    $samples = Get-Counter -Counter $counters -SampleInterval 3 -MaxSamples 10 -ErrorAction SilentlyContinue
+    # 600 samples × 3 seconds = 1800 seconds = 30 minutes
+    $SampleInterval = 3
+    $MaxSamples     = 600
+    $samples = Get-Counter -Counter $counters -SampleInterval $SampleInterval -MaxSamples $MaxSamples -ErrorAction SilentlyContinue
 
-    $cpuSamples   = @()
-    $ramSamples   = @()
-    $diskQSamples = @()
-    $pageSamples  = @()
-    $diskRSamples = @()
-    $diskWSamples = @()
+    # Buckets
+    $cpuSamples      = @(); $cpuPriv    = @(); $cpuUser   = @(); $cpuIntr   = @()
+    $ramSamples      = @(); $pageSec    = @(); $pageFault = @(); $commitPct = @()
+    $diskQSamples    = @(); $diskPctT   = @(); $diskRSamples = @(); $diskWSamples = @()
+    $diskAvgR        = @(); $diskAvgW   = @()
+    $netTotal        = @(); $netRx      = @(); $netTx     = @()
+    $sysQLen         = @(); $ctxSwitch  = @()
 
     foreach ($s in $samples.CounterSamples) {
         switch -Wildcard ($s.Path) {
-            "*processor time*"       { $cpuSamples   += $s.CookedValue }
-            "*available mbytes*"     { $ramSamples   += $s.CookedValue }
-            "*disk queue*"           { $diskQSamples += $s.CookedValue }
-            "*pages/sec*"            { $pageSamples  += $s.CookedValue }
-            "*disk read bytes*"      { $diskRSamples += $s.CookedValue }
-            "*disk write bytes*"     { $diskWSamples += $s.CookedValue }
+            "*% processor time*"         { $cpuSamples   += $s.CookedValue }
+            "*% privileged time*"        { $cpuPriv      += $s.CookedValue }
+            "*% user time*"              { $cpuUser      += $s.CookedValue }
+            "*interrupts/sec*"           { $cpuIntr      += $s.CookedValue }
+            "*available mbytes*"         { $ramSamples   += $s.CookedValue }
+            "*pages/sec*"                { $pageSec      += $s.CookedValue }
+            "*page faults/sec*"          { $pageFault    += $s.CookedValue }
+            "*% committed bytes in use*" { $commitPct    += $s.CookedValue }
+            "*disk queue length*"        { $diskQSamples += $s.CookedValue }
+            "*% disk time*"              { $diskPctT     += $s.CookedValue }
+            "*disk read bytes/sec*"      { $diskRSamples += $s.CookedValue }
+            "*disk write bytes/sec*"     { $diskWSamples += $s.CookedValue }
+            "*avg. disk sec/read*"       { $diskAvgR     += $s.CookedValue }
+            "*avg. disk sec/write*"      { $diskAvgW     += $s.CookedValue }
+            "*processor queue length*"   { $sysQLen      += $s.CookedValue }
+            "*context switches/sec*"     { $ctxSwitch    += $s.CookedValue }
+            "*bytes total/sec*"          { $netTotal     += $s.CookedValue }
+            "*bytes received/sec*"       { $netRx        += $s.CookedValue }
+            "*bytes sent/sec*"           { $netTx        += $s.CookedValue }
         }
     }
 
-    $avgCPU   = if ($cpuSamples)   { [math]::Round(($cpuSamples   | Measure-Object -Average).Average, 1) } else { 0 }
-    $avgRAMMB = if ($ramSamples)   { [math]::Round(($ramSamples   | Measure-Object -Average).Average, 0) } else { 0 }
-    $avgDiskQ = if ($diskQSamples) { [math]::Round(($diskQSamples | Measure-Object -Average).Average, 2) } else { 0 }
-    $avgPage  = if ($pageSamples)  { [math]::Round(($pageSamples  | Measure-Object -Average).Average, 0) } else { 0 }
-    $avgDiskR = if ($diskRSamples) { [math]::Round((($diskRSamples | Measure-Object -Average).Average) / 1MB, 2) } else { 0 }
-    $avgDiskW = if ($diskWSamples) { [math]::Round((($diskWSamples | Measure-Object -Average).Average) / 1MB, 2) } else { 0 }
-    $avgRAMGB = [math]::Round($avgRAMMB / 1024, 2)
+    function Avg($arr) { if ($arr.Count -gt 0) { [math]::Round(($arr | Measure-Object -Average).Average, 2) } else { 0 } }
+    function Max($arr) { if ($arr.Count -gt 0) { [math]::Round(($arr | Measure-Object -Maximum).Maximum, 2) } else { 0 } }
+    function Pct85($arr) {
+        if ($arr.Count -eq 0) { return 0 }
+        $sorted = $arr | Sort-Object
+        $idx = [math]::Floor($sorted.Count * 0.85)
+        [math]::Round($sorted[$idx], 2)
+    }
+
+    $avgCPU      = Avg $cpuSamples
+    $maxCPU      = Max $cpuSamples
+    $p85CPU      = Pct85 $cpuSamples
+    $avgRAMMB    = Avg $ramSamples
+    $minRAMMB    = if ($ramSamples.Count -gt 0) { [math]::Round(($ramSamples | Measure-Object -Minimum).Minimum, 0) } else { 0 }
+    $avgDiskQ    = Avg $diskQSamples
+    $maxDiskQ    = Max $diskQSamples
+    $avgDiskPct  = Avg $diskPctT
+    $avgDiskR    = [math]::Round((Avg $diskRSamples) / 1MB, 2)
+    $avgDiskW    = [math]::Round((Avg $diskWSamples) / 1MB, 2)
+    $avgLatR     = [math]::Round((Avg $diskAvgR) * 1000, 2)   # ms
+    $avgLatW     = [math]::Round((Avg $diskAvgW) * 1000, 2)   # ms
+    $avgPage     = [math]::Round(Avg $pageSec, 0)
+    $avgPageF    = [math]::Round(Avg $pageFault, 0)
+    $avgCommPct  = [math]::Round(Avg $commitPct, 1)
+    $avgNetMB    = [math]::Round((Avg $netTotal) / 1MB, 2)
+    $avgNetRxMB  = [math]::Round((Avg $netRx) / 1MB, 2)
+    $avgNetTxMB  = [math]::Round((Avg $netTx) / 1MB, 2)
+    $avgCtx      = [math]::Round(Avg $ctxSwitch, 0)
+    $avgSysQ     = [math]::Round(Avg $sysQLen, 2)
+    $avgRAMGB    = [math]::Round($avgRAMMB / 1024, 2)
+    $minRAMGB    = [math]::Round($minRAMMB / 1024, 2)
+
+    # ── Resource Monitor data (resmon equivalent via WMI) ────────────────────
+    if (-not $Silent) { Write-Host "    [*] Collecting Resource Monitor data..." -ForegroundColor DarkCyan }
+
+    # Top CPU-consuming processes (resmon CPU tab)
+    $topCPU = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -notmatch '^_Total$|^Idle$' } |
+              Sort-Object PercentProcessorTime -Descending |
+              Select-Object -First 10 Name, PercentProcessorTime, WorkingSetPrivate, IDProcess
+
+    # Top RAM-consuming processes (resmon Memory tab)
+    $topRAM = Get-Process -ErrorAction SilentlyContinue |
+              Sort-Object WorkingSet -Descending |
+              Select-Object -First 10 Name, Id,
+                @{N='RAM_MB';E={[math]::Round($_.WorkingSet/1MB,1)}},
+                @{N='Private_MB';E={[math]::Round($_.PrivateMemorySize64/1MB,1)}}
+
+    # Disk I/O per process (resmon Disk tab)
+    $topDisk = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue |
+               Where-Object { $_.Name -notmatch '^_Total$|^Idle$' } |
+               Sort-Object IOReadBytesPerSec -Descending |
+               Select-Object -First 10 Name,
+                @{N='ReadKBs';E={[math]::Round($_.IOReadBytesPerSec/1KB,1)}},
+                @{N='WriteKBs';E={[math]::Round($_.IOWriteBytesPerSec/1KB,1)}}
+
+    # Network per process (resmon Network tab) — uses NetTCPConnection as proxy
+    $netConns = Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue |
+                Group-Object OwningProcess |
+                Select-Object -First 10 @{N='PID';E={$_.Name}},
+                    @{N='Connections';E={$_.Count}},
+                    @{N='Process';E={
+                        try { (Get-Process -Id $_.Name -ErrorAction SilentlyContinue).Name } catch { 'Unknown' }
+                    }}
 
     # Status flags
-    $cpuStatus  = if ($avgCPU -ge $T_CPU_Crit)    { "CRITICAL" } elseif ($avgCPU -ge $T_CPU_Warn)   { "WARNING" } else { "OK" }
+    $cpuStatus  = if ($avgCPU -ge $T_CPU_Crit)    { "CRITICAL" } elseif ($avgCPU -ge $T_CPU_Warn)      { "WARNING" } else { "OK" }
     $ramStatus  = if ($avgRAMGB -le $T_RAM_Crit_GB){ "CRITICAL" } elseif ($avgRAMGB -le $T_RAM_Warn_GB) { "WARNING" } else { "OK" }
-    $diskStatus = if ($avgDiskQ -ge $T_DiskQ_Crit) { "CRITICAL" } elseif ($avgDiskQ -ge $T_DiskQ_Warn) { "WARNING" } else { "OK" }
+    $diskStatus = if ($avgDiskQ -ge $T_DiskQ_Crit) { "CRITICAL" } elseif ($avgDiskQ -ge $T_DiskQ_Warn)  { "WARNING" } else { "OK" }
     $pageStatus = if ($avgPage  -ge $T_PageFault)  { "WARNING"  } else { "OK" }
 
     return [PSCustomObject]@{
-        AvgCPUPct      = $avgCPU
-        AvgRAMAvailGB  = $avgRAMGB
-        AvgDiskQueue   = $avgDiskQ
-        AvgPageFaultSec= $avgPage
-        DiskReadMBs    = $avgDiskR
-        DiskWriteMBs   = $avgDiskW
-        CPUStatus      = $cpuStatus
-        RAMStatus      = $ramStatus
-        DiskStatus     = $diskStatus
-        PageStatus     = $pageStatus
+        # Core averages
+        AvgCPUPct       = $avgCPU
+        MaxCPUPct       = $maxCPU
+        P85CPUPct       = $p85CPU
+        AvgRAMAvailGB   = $avgRAMGB
+        MinRAMAvailGB   = $minRAMGB
+        AvgDiskQueue    = $avgDiskQ
+        MaxDiskQueue    = $maxDiskQ
+        AvgDiskPct      = $avgDiskPct
+        AvgPageFaultSec = $avgPageF
+        AvgPageSec      = $avgPage
+        AvgCommitPct    = $avgCommPct
+        DiskReadMBs     = $avgDiskR
+        DiskWriteMBs    = $avgDiskW
+        DiskLatReadMs   = $avgLatR
+        DiskLatWriteMs  = $avgLatW
+        NetTotalMBs     = $avgNetMB
+        NetRxMBs        = $avgNetRxMB
+        NetTxMBs        = $avgNetTxMB
+        CtxSwitchesSec  = $avgCtx
+        SysProcQueueLen = $avgSysQ
+        SampleCount     = $MaxSamples
+        SampleDuration  = "30 minutes"
+        # Status flags
+        CPUStatus       = $cpuStatus
+        RAMStatus       = $ramStatus
+        DiskStatus      = $diskStatus
+        PageStatus      = $pageStatus
+        # Resmon data
+        TopCPUProcs     = $topCPU
+        TopRAMProcs     = $topRAM
+        TopDiskProcs    = $topDisk
+        NetConnections  = $netConns
     }
 }
 
@@ -186,7 +300,7 @@ function Get-WorkloadProcesses {
         @{ Name="Outlook (New)";     Process="olk";           Alt="Microsoft.Outlook" },
         @{ Name="Edge";              Process="msedge";        Alt=$null },
         @{ Name="Chrome";            Process="chrome";        Alt=$null },
-        @{ Name="NAV/BC";            Process="Microsoft.Dynamics.Nav.Client"; Alt="BusinessCentral" },
+        @{ Name="FACTENG";           Process="FACTENG";       Alt="FACTERPNG" },
         @{ Name="OneDrive";          Process="OneDrive";      Alt=$null },
         @{ Name="Kaspersky";         Process="avp";           Alt=$null },
         @{ Name="Word";              Process="WINWORD";       Alt=$null },
@@ -765,15 +879,79 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
 
   <!-- LIVE PERFORMANCE -->
   <div class="section">
-    <h2>📊 Live Performance Snapshot (30-second average)</h2>
+    <h2>📊 Live Performance Snapshot — 30-Minute Average (600 samples @ 3s)</h2>
     <table>
-      <tr><th>Metric</th><th>Value</th><th>Status</th><th>Threshold</th></tr>
-      $(MetricRow "CPU Usage" "$($perf.AvgCPUPct)%" $perf.CPUStatus "Warn ≥ $T_CPU_Warn% / Critical ≥ $T_CPU_Crit%")
+      <tr><th>Metric</th><th>Average</th><th>Peak / Extra</th><th>Status</th><th>Threshold</th></tr>
+      $(MetricRow "CPU Usage (Avg)" "$($perf.AvgCPUPct)%" $perf.CPUStatus "Warn ≥ $T_CPU_Warn% / Critical ≥ $T_CPU_Crit%")
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>CPU Usage (Peak / 85th Pct)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.MaxCPUPct)% / $($perf.P85CPUPct)%</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>85th pct = sustained load indicator</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
       $(MetricRow "Available RAM" "$($perf.AvgRAMAvailGB) GB" $perf.RAMStatus "Warn ≤ $T_RAM_Warn_GB GB / Critical ≤ $T_RAM_Crit_GB GB")
-      $(MetricRow "Disk Queue Length" $perf.AvgDiskQueue $perf.DiskStatus "Warn ≥ $T_DiskQ_Warn / Critical ≥ $T_DiskQ_Crit")
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>RAM — Minimum Available</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.MinRAMAvailGB) GB</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>Lowest point during 30-min window</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Memory Commit %</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.AvgCommitPct)%</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;90% = paging pressure</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+      $(MetricRow "Disk Queue Length (Avg)" $perf.AvgDiskQueue $perf.DiskStatus "Warn ≥ $T_DiskQ_Warn / Critical ≥ $T_DiskQ_Crit")
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Disk Queue (Peak)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.MaxDiskQueue)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>Worst-case disk contention</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Disk % Busy Time</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.AvgDiskPct)%</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;80% = storage bottleneck</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Disk Read / Write</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.DiskReadMBs) MB/s &nbsp;/&nbsp; $($perf.DiskWriteMBs) MB/s</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>Informational</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Disk Latency Read / Write</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.DiskLatReadMs) ms &nbsp;/&nbsp; $($perf.DiskLatWriteMs) ms</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;20ms = HDD; &lt;1ms = NVMe</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
       $(MetricRow "Page Faults/sec" $perf.AvgPageFaultSec $perf.PageStatus "Warn ≥ $T_PageFault")
-      $(MetricRow "Disk Read" "$($perf.DiskReadMBs) MB/s" "OK" "Informational")
-      $(MetricRow "Disk Write" "$($perf.DiskWriteMBs) MB/s" "OK" "Informational")
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Network (Total / Rx / Tx)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.NetTotalMBs) MB/s</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>↓ $($perf.NetRxMBs) MB/s &nbsp; ↑ $($perf.NetTxMBs) MB/s</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Context Switches/sec</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.CtxSwitchesSec)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;20000 = CPU scheduling pressure</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Processor Queue Length</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.SysProcQueueLen)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;2 per core = CPU bottleneck</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+    </table>
+  </div>
+
+  <!-- RESOURCE MONITOR DATA -->
+  <div class="section">
+    <h2>🔍 Resource Monitor Detail (resmon equivalent)</h2>
+
+    <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">⚡ Top CPU Consuming Processes</h3>
+    <table style="margin-bottom:20px">
+      <tr><th>Process</th><th>PID</th><th>CPU %</th><th>Private RAM (MB)</th></tr>
+      $(
+        if ($perf.TopCPUProcs) {
+          $perf.TopCPUProcs | ForEach-Object {
+            $ramMB = [math]::Round($_.WorkingSetPrivate / 1MB, 1)
+            $cpuC  = if ($_.PercentProcessorTime -ge 40) { "#e74c3c" } elseif ($_.PercentProcessorTime -ge 15) { "#e67e22" } else { "#27ae60" }
+            "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($_.IDProcess)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$cpuC'>$($_.PercentProcessorTime)%</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$ramMB MB</td></tr>"
+          }) -join ""
+        } else { "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
+      )
+    </table>
+
+    <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">🧠 Top RAM Consuming Processes</h3>
+    <table style="margin-bottom:20px">
+      <tr><th>Process</th><th>PID</th><th>Working Set (MB)</th><th>Private (MB)</th></tr>
+      $(
+        if ($perf.TopRAMProcs) {
+          $perf.TopRAMProcs | ForEach-Object {
+            $rc = if ($_.RAM_MB -ge 500) { "#e74c3c" } elseif ($_.RAM_MB -ge 200) { "#e67e22" } else { "#27ae60" }
+            "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($_.Id)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$rc'>$($_.RAM_MB) MB</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Private_MB) MB</td></tr>"
+          }) -join ""
+        } else { "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
+      )
+    </table>
+
+    <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">💾 Top Disk I/O Processes</h3>
+    <table style="margin-bottom:20px">
+      <tr><th>Process</th><th>Read (KB/s)</th><th>Write (KB/s)</th></tr>
+      $(
+        if ($perf.TopDiskProcs) {
+          $perf.TopDiskProcs | ForEach-Object {
+            "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.ReadKBs)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.WriteKBs)</td></tr>"
+          }) -join ""
+        } else { "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
+      )
+    </table>
+
+    <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">🌐 Network Connections by Process</h3>
+    <table>
+      <tr><th>Process</th><th>PID</th><th>Active TCP Connections</th></tr>
+      $(
+        if ($perf.NetConnections) {
+          $perf.NetConnections | ForEach-Object {
+            "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Process)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($_.PID)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Connections)</td></tr>"
+          }) -join ""
+        } else { "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
+      )
     </table>
   </div>
 
@@ -827,9 +1005,16 @@ $perf = if ($Mode -ne "CrashOnly") {
     Get-PerfSnapshot
 } else {
     [PSCustomObject]@{
-        AvgCPUPct=0; AvgRAMAvailGB=99; AvgDiskQueue=0; AvgPageFaultSec=0
-        DiskReadMBs=0; DiskWriteMBs=0
+        AvgCPUPct=0; MaxCPUPct=0; P85CPUPct=0
+        AvgRAMAvailGB=99; MinRAMAvailGB=99; AvgCommitPct=0
+        AvgDiskQueue=0; MaxDiskQueue=0; AvgDiskPct=0
+        AvgPageFaultSec=0; AvgPageSec=0
+        DiskReadMBs=0; DiskWriteMBs=0; DiskLatReadMs=0; DiskLatWriteMs=0
+        NetTotalMBs=0; NetRxMBs=0; NetTxMBs=0
+        CtxSwitchesSec=0; SysProcQueueLen=0
+        SampleDuration="N/A"
         CPUStatus="OK"; RAMStatus="OK"; DiskStatus="OK"; PageStatus="OK"
+        TopCPUProcs=$null; TopRAMProcs=$null; TopDiskProcs=$null; NetConnections=$null
     }
 }
 
@@ -842,16 +1027,26 @@ if ($Mode -ne "CrashOnly") {
     [PSCustomObject]@{
         PCName          = $PCName
         DateTime        = $ReportDate
-        CPU_Pct         = $perf.AvgCPUPct
+        CPU_Avg_Pct     = $perf.AvgCPUPct
+        CPU_Peak_Pct    = $perf.MaxCPUPct
+        CPU_P85_Pct     = $perf.P85CPUPct
         CPU_Status      = $perf.CPUStatus
         RAM_Avail_GB    = $perf.AvgRAMAvailGB
+        RAM_Min_GB      = $perf.MinRAMAvailGB
         RAM_Total_GB    = $sysInfo.RAMTotal
         RAM_Status      = $perf.RAMStatus
-        DiskQueue       = $perf.AvgDiskQueue
+        DiskQueue_Avg   = $perf.AvgDiskQueue
+        DiskQueue_Peak  = $perf.MaxDiskQueue
+        DiskBusy_Pct    = $perf.AvgDiskPct
         Disk_Status     = $perf.DiskStatus
-        PageFaults_sec  = $perf.AvgPageFaultSec
+        DiskLat_Read_ms = $perf.DiskLatReadMs
+        DiskLat_Write_ms= $perf.DiskLatWriteMs
         DiskRead_MBs    = $perf.DiskReadMBs
         DiskWrite_MBs   = $perf.DiskWriteMBs
+        PageFaults_sec  = $perf.AvgPageFaultSec
+        Net_Total_MBs   = $perf.NetTotalMBs
+        Commit_Pct      = $perf.AvgCommitPct
+        Sample_Duration = $perf.SampleDuration
         Verdict         = $verdict.Verdict
         BSODs_30d        = $crashData.Summary.BSODs
         Shutdowns_30d    = $crashData.Summary.UnexpectedShutdowns
@@ -870,10 +1065,11 @@ if (-not $Silent) {
     Write-Host "`n RESULT SUMMARY" -ForegroundColor White
     Write-Host "─────────────────────────────────────" -ForegroundColor DarkGray
     Write-Host " Verdict   : $($verdict.Verdict)" -ForegroundColor $(if ($verdict.Verdict -eq "PASS") {"Green"} elseif ($verdict.Verdict -eq "FAIL") {"Red"} else {"Yellow"})
-    Write-Host " CPU       : $($perf.AvgCPUPct)%  [$($perf.CPUStatus)]"
-    Write-Host " RAM Free  : $($perf.AvgRAMAvailGB) GB  [$($perf.RAMStatus)]"
-    Write-Host " Disk Queue: $($perf.AvgDiskQueue)  [$($perf.DiskStatus)]"
-    Write-Host " BSODs (7d): $($crashData.Summary.BSODs)"
+    Write-Host " CPU Avg   : $($perf.AvgCPUPct)%  Peak: $($perf.MaxCPUPct)%  [$($perf.CPUStatus)]"
+    Write-Host " RAM Free  : $($perf.AvgRAMAvailGB) GB  Min: $($perf.MinRAMAvailGB) GB  [$($perf.RAMStatus)]"
+    Write-Host " Disk Queue: $($perf.AvgDiskQueue) avg / $($perf.MaxDiskQueue) peak  [$($perf.DiskStatus)]"
+    Write-Host " Disk Lat  : R $($perf.DiskLatReadMs)ms / W $($perf.DiskLatWriteMs)ms"
+    Write-Host " BSODs(30d): $($crashData.Summary.BSODs)"
     Write-Host " Shutdowns : $($crashData.Summary.UnexpectedShutdowns)"
     Write-Host " Low Mem   : $($crashData.Summary.LowMemoryWarnings)"
     Write-Host " App Hangs : $($crashData.Summary.AppHangs)"
@@ -882,8 +1078,6 @@ if (-not $Silent) {
     if ($Mode -ne "CrashOnly") {
     Write-Host " CSV Snapshot: $CSVFile" -ForegroundColor Cyan }
     Write-Host ""
-
-    # Auto-open report
     Start-Process $ReportFile
 }
 
