@@ -15,8 +15,8 @@ param(
     [string]$Mode = "Full",
     [switch]$Silent,
     [string]$OutputFolder = "\\10.10.15.10\Public\Esskay_Device_Health_Report",
-    [string]$NASUser     = "Administrator",
-    [string]$NASPassword = "YourPasswordHere"
+    [string]$NASUser     = "admin",
+    [string]$NASPassword = "admin"
 )
 
 # ── Requires elevation ──────────────────────────────────────────────────────
@@ -117,8 +117,8 @@ function Get-SystemInfo {
 # ─────────────────────────────────────────────────────────────────────────────
 function Get-PerfSnapshot {
     if (-not $Silent) {
-        Write-Host "`n[*] Collecting performance data for 30 minutes..." -ForegroundColor Cyan
-        Write-Host "    Sampling every 3 seconds (600 samples). Please keep workload active." -ForegroundColor DarkCyan
+        Write-Host "`n[*] Collecting performance data for 10 minutes..." -ForegroundColor Cyan
+        Write-Host "    Sampling every 3 seconds (200 samples). Please keep workload active." -ForegroundColor DarkCyan
     }
 
     # ── Core perfmon counters ─────────────────────────────────────────────────
@@ -148,7 +148,7 @@ function Get-PerfSnapshot {
 
     # 600 samples × 3 seconds = 1800 seconds = 30 minutes
     $SampleInterval = 3
-    $MaxSamples     = 600
+    $MaxSamples     = 200
     $samples = Get-Counter -Counter $counters -SampleInterval $SampleInterval -MaxSamples $MaxSamples -ErrorAction SilentlyContinue
 
     # Buckets
@@ -277,7 +277,7 @@ function Get-PerfSnapshot {
         CtxSwitchesSec  = $avgCtx
         SysProcQueueLen = $avgSysQ
         SampleCount     = $MaxSamples
-        SampleDuration  = "30 minutes"
+        SampleDuration  = "10 minutes"
         # Status flags
         CPUStatus       = $cpuStatus
         RAMStatus       = $ramStatus
@@ -879,7 +879,7 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
 
   <!-- LIVE PERFORMANCE -->
   <div class="section">
-    <h2>📊 Live Performance Snapshot — 30-Minute Average (600 samples @ 3s)</h2>
+    <h2>📊 Live Performance Snapshot — 10-Minute Average (200 samples @ 3s)</h2>
     <table>
       <tr><th>Metric</th><th>Average</th><th>Peak / Extra</th><th>Status</th><th>Threshold</th></tr>
       $(MetricRow "CPU Usage (Avg)" "$($perf.AvgCPUPct)%" $perf.CPUStatus "Warn ≥ $T_CPU_Warn% / Critical ≥ $T_CPU_Crit%")
