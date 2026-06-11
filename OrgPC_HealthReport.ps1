@@ -677,6 +677,50 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
             </td></tr>"
     }
 
+    # ── Pre-build resmon table rows (avoids complex $() blocks inside here-string) ──
+    # Top CPU rows
+    $resmonCPURows = ""
+    if ($perf.TopCPUProcs) {
+        foreach ($p in $perf.TopCPUProcs) {
+            $ramMB = [math]::Round($p.WorkingSetPrivate / 1MB, 1)
+            $cpuC  = if ($p.PercentProcessorTime -ge 40) { "#e74c3c" } elseif ($p.PercentProcessorTime -ge 15) { "#e67e22" } else { "#27ae60" }
+            $resmonCPURows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($p.IDProcess)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$cpuC'>$($p.PercentProcessorTime)%</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$ramMB MB</td></tr>"
+        }
+    } else {
+        $resmonCPURows = "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
+    }
+
+    # Top RAM rows
+    $resmonRAMRows = ""
+    if ($perf.TopRAMProcs) {
+        foreach ($p in $perf.TopRAMProcs) {
+            $rc = if ($p.RAM_MB -ge 500) { "#e74c3c" } elseif ($p.RAM_MB -ge 200) { "#e67e22" } else { "#27ae60" }
+            $resmonRAMRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($p.Id)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$rc'>$($p.RAM_MB) MB</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Private_MB) MB</td></tr>"
+        }
+    } else {
+        $resmonRAMRows = "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
+    }
+
+    # Top Disk rows
+    $resmonDiskRows = ""
+    if ($perf.TopDiskProcs) {
+        foreach ($p in $perf.TopDiskProcs) {
+            $resmonDiskRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.ReadKBs)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.WriteKBs)</td></tr>"
+        }
+    } else {
+        $resmonDiskRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
+    }
+
+    # Network rows
+    $resmonNetRows = ""
+    if ($perf.NetConnections) {
+        foreach ($p in $perf.NetConnections) {
+            $resmonNetRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Process)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($p.PID)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Connections)</td></tr>"
+        }
+    } else {
+        $resmonNetRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
+    }
+
     # Process rows — CPU as % with mini bar + grand totals
     $procRows    = ""
     $totalCPUAll = 0
@@ -769,6 +813,41 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
         </div>"
     }
 
+    # ── Pre-build verdict issue HTML (avoids complex $() inside here-string) ──
+    $verdictPerfHTML  = ""
+    $verdictRAMHTML   = ""
+    $verdictCrashHTML = ""
+    $verdictNoneHTML  = ""
+
+    if ($verdict.PerfIssues.Count -gt 0) {
+        $items = ($verdict.PerfIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join ""
+        $verdictPerfHTML = "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>⚡ Performance:</p><ul style='margin:2px 0 6px 0;padding-left:20px'>$items</ul>"
+    }
+    if ($verdict.RAMIssues.Count -gt 0) {
+        $items = ($verdict.RAMIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join ""
+        $verdictRAMHTML = "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>🧠 Memory:</p><ul style='margin:2px 0 6px 0;padding-left:20px'>$items</ul>"
+    }
+    if ($verdict.CrashIssues.Count -gt 0) {
+        $items = ($verdict.CrashIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join ""
+        $verdictCrashHTML = "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>🚨 Stability (last 30 days):</p><ul style='margin:2px 0 6px 0;padding-left:20px'>$items</ul>"
+    }
+    if ($verdict.Issues.Count -eq 0) {
+        $verdictNoneHTML = "<ul style='margin:8px 0 0 0;padding-left:20px'><li style='color:white'>No issues detected</li></ul>"
+    }
+
+    # ── Pre-build HW recommendations HTML ──
+    $hwRecsHTML = ""
+    if ($verdict.HWRecommendations.Count -gt 0) {
+        $hwItems = ""
+        foreach ($rec in $verdict.HWRecommendations) {
+            $icon = if ($rec -match "RAM") { "🧠" } elseif ($rec -match "Storage|SSD|NVMe|HDD") { "💾" } else { "🔧" }
+            $hwItems += "<div style='display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #ecf0f1'><span style='font-size:18px'>$icon</span><span style='font-size:13px;color:#2c3e50;line-height:1.5'>$rec</span></div>"
+        }
+        $hwRecsHTML = "<div style='background:white;border-radius:12px;padding:20px 28px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,0.06);border-left:6px solid #e67e22'><h3 style='margin:0 0 12px 0;font-size:15px;color:#e67e22'>🔧 Hardware Upgrade Recommendations</h3>$hwItems<div style='margin-top:12px;font-size:11px;color:#7f8c8d'>Upgrade priority: RAM first → SATA SSD → NVMe SSD for best cost-performance outcome</div></div>"
+    } else {
+        $hwRecsHTML = "<div style='background:white;border-radius:12px;padding:16px 28px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,0.06);border-left:6px solid #27ae60'><span style='color:#27ae60;font-weight:bold'>✅ No hardware upgrades required</span><span style='color:#7f8c8d;font-size:13px;margin-left:8px'>Device meets hardware requirements for current workload</span></div>"
+    }
+
     $html = @"
 <!DOCTYPE html>
 <html lang="en">
@@ -806,22 +885,10 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
   <!-- VERDICT -->
   <div class="verdict-box" style="background:$($verdict.Color)">
     <h2 style="margin:0 0 8px 0;color:white;font-size:20px">Overall Health: $($verdict.Verdict)</h2>
-    $(if ($verdict.PerfIssues.Count -gt 0) {
-        "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>⚡ Performance:</p><ul style='margin:2px 0 6px 0;padding-left:20px'>" +
-        ($verdict.PerfIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join "" +
-        "</ul>"
-    })
-    $(if ($verdict.RAMIssues.Count -gt 0) {
-        "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>🧠 Memory:</p><ul style='margin:2px 0 6px 0;padding-left:20px'>" +
-        ($verdict.RAMIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join "" +
-        "</ul>"
-    })
-    $(if ($verdict.CrashIssues.Count -gt 0) {
-        "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>🚨 Stability (last 30 days):</p><ul style='margin:2px 0 6px 0;padding-left:20px'>" +
-        ($verdict.CrashIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join "" +
-        "</ul>"
-    })
-    $(if ($verdict.Issues.Count -eq 0) { "<ul style='margin:8px 0 0 0;padding-left:20px'><li style='color:white'>No issues detected</li></ul>" })
+    $verdictPerfHTML
+    $verdictRAMHTML
+    $verdictCrashHTML
+    $verdictNoneHTML
   </div>
 
   <!-- 2-YEAR FITNESS -->
@@ -843,25 +910,7 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
   </div>
 
   <!-- HARDWARE UPGRADE RECOMMENDATIONS -->
-  $(if ($verdict.HWRecommendations.Count -gt 0) {
-    $hwItems = ($verdict.HWRecommendations | ForEach-Object {
-        $icon = if ($_ -match "RAM") { "🧠" } elseif ($_ -match "Storage|SSD|NVMe|HDD") { "💾" } else { "🔧" }
-        "<div style='display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #ecf0f1'>
-           <span style='font-size:18px'>$icon</span>
-           <span style='font-size:13px;color:#2c3e50;line-height:1.5'>$_</span>
-         </div>"
-    }) -join ""
-    "<div style='background:white;border-radius:12px;padding:20px 28px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,0.06);border-left:6px solid #e67e22'>
-       <h3 style='margin:0 0 12px 0;font-size:15px;color:#e67e22'>🔧 Hardware Upgrade Recommendations</h3>
-       $hwItems
-       <div style='margin-top:12px;font-size:11px;color:#7f8c8d'>Upgrade priority: RAM first → SATA SSD → NVMe SSD for best cost-performance outcome</div>
-     </div>"
-  } else {
-    "<div style='background:white;border-radius:12px;padding:16px 28px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,0.06);border-left:6px solid #27ae60'>
-       <span style='color:#27ae60;font-weight:bold'>✅ No hardware upgrades required</span>
-       <span style='color:#7f8c8d;font-size:13px;margin-left:8px'>Device meets hardware requirements for current workload</span>
-     </div>"
-  })
+  $hwRecsHTML
 
   <!-- SYSTEM INFO -->
   <div class="section">
@@ -920,52 +969,25 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
     <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">⚡ Top CPU Consuming Processes</h3>
     <table style="margin-bottom:20px">
       <tr><th>Process</th><th>PID</th><th>CPU %</th><th>Private RAM (MB)</th></tr>
-      $(
-        if ($perf.TopCPUProcs) {
-          $perf.TopCPUProcs | ForEach-Object {
-            $ramMB = [math]::Round($_.WorkingSetPrivate / 1MB, 1)
-            $cpuC  = if ($_.PercentProcessorTime -ge 40) { "#e74c3c" } elseif ($_.PercentProcessorTime -ge 15) { "#e67e22" } else { "#27ae60" }
-            "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($_.IDProcess)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$cpuC'>$($_.PercentProcessorTime)%</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$ramMB MB</td></tr>"
-          }) -join ""
-        } else { "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
-      )
+      $resmonCPURows
     </table>
 
     <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">🧠 Top RAM Consuming Processes</h3>
     <table style="margin-bottom:20px">
       <tr><th>Process</th><th>PID</th><th>Working Set (MB)</th><th>Private (MB)</th></tr>
-      $(
-        if ($perf.TopRAMProcs) {
-          $perf.TopRAMProcs | ForEach-Object {
-            $rc = if ($_.RAM_MB -ge 500) { "#e74c3c" } elseif ($_.RAM_MB -ge 200) { "#e67e22" } else { "#27ae60" }
-            "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($_.Id)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$rc'>$($_.RAM_MB) MB</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Private_MB) MB</td></tr>"
-          }) -join ""
-        } else { "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
-      )
+      $resmonRAMRows
     </table>
 
     <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">💾 Top Disk I/O Processes</h3>
     <table style="margin-bottom:20px">
       <tr><th>Process</th><th>Read (KB/s)</th><th>Write (KB/s)</th></tr>
-      $(
-        if ($perf.TopDiskProcs) {
-          $perf.TopDiskProcs | ForEach-Object {
-            "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.ReadKBs)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.WriteKBs)</td></tr>"
-          }) -join ""
-        } else { "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
-      )
+      $resmonDiskRows
     </table>
 
     <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">🌐 Network Connections by Process</h3>
     <table>
       <tr><th>Process</th><th>PID</th><th>Active TCP Connections</th></tr>
-      $(
-        if ($perf.NetConnections) {
-          $perf.NetConnections | ForEach-Object {
-            "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Process)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($_.PID)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($_.Connections)</td></tr>"
-          }) -join ""
-        } else { "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
-      )
+      $resmonNetRows
     </table>
   </div>
 
