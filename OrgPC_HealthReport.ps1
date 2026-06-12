@@ -803,10 +803,10 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
     foreach ($l in $workload.LaunchLog) {
         $lColor = if ($l.Success) { "#27ae60" } else { "#e67e22" }
         $lIcon  = if ($l.Action -eq "Already Running") { "✅" } elseif ($l.Success) { "🚀" } else { "⚠️" }
-        $launchRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($l.App)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:$lColor'>$lIcon $($l.Action)</td></tr>"
+        $launchRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($l.App)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:$lColor'>$lIcon $($l.Action)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-size:11px;color:#7f8c8d'>$($l.Path)</td></tr>"
     }
     if (-not $launchRows) {
-        $launchRows = "<tr><td colspan='2' style='padding:10px;color:#7f8c8d'>Launch log not available (CrashOnly mode or skipped)</td></tr>"
+        $launchRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>Launch log not available (CrashOnly mode or skipped)</td></tr>"
     }
 
     # Crash rows
@@ -1044,7 +1044,7 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
     <h2>🚀 Workload Launch Log</h2>
     <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">Apps that were already running are measured as-is. Apps not found open were launched automatically before the 10-minute measurement began.</p>
     <table>
-      <tr><th>Application</th><th>Action Taken</th></tr>
+      <tr><th>Application</th><th>Action Taken</th><th>Executable Path</th></tr>
       $launchRows
     </table>
   </div>
@@ -1075,53 +1075,123 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 0 — WORKLOAD LAUNCHER & PRE-TEST APP CHECK
-# Opens required apps if not running, waits for them to settle, then measures
+# Discovers app paths dynamically via registry, shell, and file system scan
 # ─────────────────────────────────────────────────────────────────────────────
 
-# Per-app executable paths — update these to match your environment
-$AppPaths = @{
-    "Outlook (Classic)" = @(
-        "$env:ProgramFiles\Microsoft Office\root\Office16\OUTLOOK.EXE",
-        "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\OUTLOOK.EXE"
-    )
-    "Edge"              = @("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
-    "Chrome"            = @(
-        "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
-        "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
-        "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
-    )
-    "FACTENG"           = @(
-        "C:\FACTENG\FACTENG.exe",
-        "C:\Program Files\FACTENG\FACTENG.exe",
-        "C:\FACT\FACTERPNG.exe"
-    )
-    "OneDrive"          = @(
-        "$env:LOCALAPPDATA\Microsoft\OneDrive\OneDrive.exe",
-        "$env:ProgramFiles\Microsoft OneDrive\OneDrive.exe"
-    )
-    "Word"              = @(
-        "$env:ProgramFiles\Microsoft Office\root\Office16\WINWORD.EXE",
-        "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\WINWORD.EXE"
-    )
-    "Excel"             = @(
-        "$env:ProgramFiles\Microsoft Office\root\Office16\EXCEL.EXE",
-        "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\EXCEL.EXE"
-    )
-    "Adobe Acrobat"     = @(
-        "$env:ProgramFiles\Adobe\Acrobat DC\Acrobat\Acrobat.exe",
-        "$env:ProgramFiles\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe",
-        "${env:ProgramFiles(x86)}\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe"
-    )
+# Apps that MUST be open for a valid stress test
+# Process = what to check in Get-Process; Alt = fallback process name
+$RequiredApps = [ordered]@{
+    "Outlook (Classic)" = @{ Process = "OUTLOOK";  Alt = "olk"       }
+    "Edge"              = @{ Process = "msedge";   Alt = $null       }
+    "Chrome"            = @{ Process = "chrome";   Alt = $null       }
+    "FACTENG"           = @{ Process = "FACTENG";  Alt = "FACTERPNG" }
+    "Word"              = @{ Process = "WINWORD";  Alt = $null       }
+    "Excel"             = @{ Process = "EXCEL";    Alt = $null       }
 }
 
-# Apps that MUST be open for a valid stress test (Kaspersky/OneDrive auto-start; skip Teams/Acrobat)
-$RequiredApps = @{
-    "Outlook (Classic)" = @{ Process = "OUTLOOK";   Alt = "olk"        }
-    "Edge"              = @{ Process = "msedge";    Alt = $null        }
-    "Chrome"            = @{ Process = "chrome";    Alt = $null        }
-    "FACTENG"           = @{ Process = "FACTENG";   Alt = "FACTERPNG"  }
-    "Word"              = @{ Process = "WINWORD";   Alt = $null        }
-    "Excel"             = @{ Process = "EXCEL";     Alt = $null        }
+function Find-AppExecutable($appName) {
+    # ── Strategy 1: Registry App Paths (most reliable for installed apps) ──
+    $regRoots = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths",
+        "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
+    )
+    $exeNames = @{
+        "Outlook (Classic)" = @("OUTLOOK.EXE","outlook.exe")
+        "Edge"              = @("msedge.exe","msedge")
+        "Chrome"            = @("chrome.exe","chrome")
+        "FACTENG"           = @("FACTENG.exe","FACTERPNG.exe","FACT.exe")
+        "Word"              = @("WINWORD.EXE","winword.exe")
+        "Excel"             = @("EXCEL.EXE","excel.exe")
+    }
+    if ($exeNames.ContainsKey($appName)) {
+        foreach ($root in $regRoots) {
+            foreach ($exe in $exeNames[$appName]) {
+                $key = "$root\$exe"
+                if (Test-Path $key) {
+                    $val = (Get-ItemProperty $key -ErrorAction SilentlyContinue).'(default)'
+                    if ($val -and (Test-Path $val)) { return $val }
+                }
+            }
+        }
+    }
+
+    # ── Strategy 2: where.exe / Get-Command ──
+    if ($exeNames.ContainsKey($appName)) {
+        foreach ($exe in $exeNames[$appName]) {
+            $found = Get-Command $exe -ErrorAction SilentlyContinue
+            if ($found) { return $found.Source }
+        }
+    }
+
+    # ── Strategy 3: Common install paths scan ──
+    $searchPaths = @{
+        "Outlook (Classic)" = @(
+            "$env:ProgramFiles\Microsoft Office\root\Office16\OUTLOOK.EXE",
+            "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\OUTLOOK.EXE",
+            "$env:ProgramFiles\Microsoft Office\Office16\OUTLOOK.EXE",
+            "${env:ProgramFiles(x86)}\Microsoft Office\Office16\OUTLOOK.EXE",
+            "$env:LOCALAPPDATA\Microsoft\WindowsApps\OUTLOOK.EXE"
+        )
+        "Edge"              = @(
+            "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "$env:LOCALAPPDATA\Microsoft\Edge\Application\msedge.exe"
+        )
+        "Chrome"            = @(
+            "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+            "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
+        )
+        "FACTENG"           = @(
+            "C:\FACTENG\FACTENG.exe",
+            "C:\FACT\FACTENG.exe",
+            "C:\Program Files\FACTENG\FACTENG.exe",
+            "C:\FACTERPNG\FACTERPNG.exe",
+            "C:\FACT\FACTERPNG.exe",
+            "D:\FACTENG\FACTENG.exe",
+            "D:\FACT\FACTENG.exe"
+        )
+        "Word"              = @(
+            "$env:ProgramFiles\Microsoft Office\root\Office16\WINWORD.EXE",
+            "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\WINWORD.EXE",
+            "$env:ProgramFiles\Microsoft Office\Office16\WINWORD.EXE",
+            "${env:ProgramFiles(x86)}\Microsoft Office\Office16\WINWORD.EXE"
+        )
+        "Excel"             = @(
+            "$env:ProgramFiles\Microsoft Office\root\Office16\EXCEL.EXE",
+            "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\EXCEL.EXE",
+            "$env:ProgramFiles\Microsoft Office\Office16\EXCEL.EXE",
+            "${env:ProgramFiles(x86)}\Microsoft Office\Office16\EXCEL.EXE"
+        )
+    }
+    if ($searchPaths.ContainsKey($appName)) {
+        foreach ($path in $searchPaths[$appName]) {
+            if (Test-Path $path) { return $path }
+        }
+    }
+
+    # ── Strategy 4: Deep scan under Program Files (last resort, Office only) ──
+    if ($appName -in @("Outlook (Classic)","Word","Excel")) {
+        $exeFile = @{ "Outlook (Classic)"="OUTLOOK.EXE"; "Word"="WINWORD.EXE"; "Excel"="EXCEL.EXE" }[$appName]
+        $dirs = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
+        foreach ($dir in $dirs) {
+            $hit = Get-ChildItem -Path $dir -Filter $exeFile -Recurse -ErrorAction SilentlyContinue -Depth 6 | Select-Object -First 1
+            if ($hit) { return $hit.FullName }
+        }
+    }
+
+    # ── Strategy 5: For FACTENG — scan all drives ──
+    if ($appName -eq "FACTENG") {
+        $drives = (Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -match '^[A-Z]:\\'}).Root
+        foreach ($drive in $drives) {
+            foreach ($exe in @("FACTENG.exe","FACTERPNG.exe")) {
+                $hit = Get-ChildItem -Path $drive -Filter $exe -Recurse -ErrorAction SilentlyContinue -Depth 5 | Select-Object -First 1
+                if ($hit) { return $hit.FullName }
+            }
+        }
+    }
+
+    return $null
 }
 
 function Start-WorkloadApps {
@@ -1131,53 +1201,77 @@ function Start-WorkloadApps {
         Write-Host "`n============================================" -ForegroundColor Blue
         Write-Host "  WORKLOAD LAUNCHER — Pre-Test App Check" -ForegroundColor White
         Write-Host "============================================" -ForegroundColor Blue
+        Write-Host "  Discovering app locations..." -ForegroundColor DarkCyan
     }
 
-    $launchLog = @()
+    $launchLog  = @()
+    $anyLaunched = $false
 
     foreach ($appName in $RequiredApps.Keys) {
         $procName = $RequiredApps[$appName].Process
         $altName  = $RequiredApps[$appName].Alt
 
-        # Check if already running
+        # ── Check if already running ──
         $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
         if (-not $running -and $altName) {
             $running = Get-Process -Name $altName -ErrorAction SilentlyContinue
         }
 
         if ($running) {
-            if (-not $Silent) { Write-Host "  ✅ $appName — already running ($($running.Count) instance(s))" -ForegroundColor Green }
-            $launchLog += [PSCustomObject]@{ App=$appName; Action="Already Running"; Success=$true }
-        } else {
-            # Find executable
-            $exePath = $null
-            if ($AppPaths.ContainsKey($appName)) {
-                foreach ($path in $AppPaths[$appName]) {
-                    if (Test-Path $path) { $exePath = $path; break }
-                }
+            if (-not $Silent) {
+                Write-Host "  ✅ $appName — already running ($($running.Count) instance(s))" -ForegroundColor Green
             }
+            $launchLog += [PSCustomObject]@{ App=$appName; Action="Already Running"; Path="—"; Success=$true }
+            continue
+        }
 
-            if ($exePath) {
-                try {
-                    Start-Process -FilePath $exePath -ErrorAction Stop
-                    if (-not $Silent) { Write-Host "  🚀 $appName — launched from $exePath" -ForegroundColor Cyan }
-                    $launchLog += [PSCustomObject]@{ App=$appName; Action="Launched"; Success=$true }
-                } catch {
-                    if (-not $Silent) { Write-Host "  ⚠️  $appName — launch failed: $_" -ForegroundColor Yellow }
-                    $launchLog += [PSCustomObject]@{ App=$appName; Action="Launch Failed: $_"; Success=$false }
+        # ── Not running — find and launch ──
+        if (-not $Silent) { Write-Host "  🔍 $appName — not running, searching..." -ForegroundColor DarkCyan }
+
+        $exePath = Find-AppExecutable $appName
+
+        if ($exePath) {
+            try {
+                Start-Process -FilePath $exePath -ErrorAction Stop
+                $anyLaunched = $true
+                if (-not $Silent) {
+                    Write-Host "  🚀 $appName — launched: $exePath" -ForegroundColor Cyan
                 }
-            } else {
-                if (-not $Silent) { Write-Host "  ⚠️  $appName — not found. Update AppPaths in script." -ForegroundColor Yellow }
-                $launchLog += [PSCustomObject]@{ App=$appName; Action="Executable Not Found"; Success=$false }
+                $launchLog += [PSCustomObject]@{ App=$appName; Action="Launched"; Path=$exePath; Success=$true }
+            } catch {
+                if (-not $Silent) {
+                    Write-Host "  ❌ $appName — found at $exePath but launch failed: $($_.Exception.Message)" -ForegroundColor Red
+                }
+                $launchLog += [PSCustomObject]@{ App=$appName; Action="Launch Failed: $($_.Exception.Message)"; Path=$exePath; Success=$false }
             }
+        } else {
+            if (-not $Silent) {
+                Write-Host "  ⚠️  $appName — executable not found on this device" -ForegroundColor Yellow
+            }
+            $launchLog += [PSCustomObject]@{ App=$appName; Action="Not Installed / Not Found"; Path="—"; Success=$false }
         }
     }
 
-    # Wait for apps to settle before measurement begins
-    if (-not $Silent) {
-        Write-Host "`n  ⏳ Waiting 60 seconds for apps to fully load before measurement..." -ForegroundColor DarkCyan
+    # ── Wait for launched apps to fully load before measurement ──
+    if ($anyLaunched) {
+        if (-not $Silent) {
+            Write-Host "`n  ⏳ Waiting 60 seconds for launched apps to load..." -ForegroundColor DarkCyan
+            $i = 60
+            while ($i -gt 0) {
+                Write-Host "     $i seconds remaining...   " -NoNewline -ForegroundColor DarkGray
+                Write-Host "`r" -NoNewline
+                Start-Sleep -Seconds 5
+                $i -= 5
+            }
+            Write-Host "  ✅ Ready — starting 10-minute measurement" -ForegroundColor Green
+        } else {
+            Start-Sleep -Seconds 60
+        }
+    } else {
+        if (-not $Silent) {
+            Write-Host "`n  ℹ️  All apps already running — starting measurement immediately" -ForegroundColor Green
+        }
     }
-    Start-Sleep -Seconds 60
 
     return $launchLog
 }
