@@ -308,7 +308,7 @@ function Get-PerfSnapshot {
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 3 — OFFICE WORKLOAD PROCESS CHECK
 # ─────────────────────────────────────────────────────────────────────────────
-function Get-WorkloadProcesses {
+function Get-WorkloadProcesses($appThresholds) {
     $targets = @(
         @{ Name="Outlook (Classic)"; Process="OUTLOOK";      Alt=$null },
         @{ Name="Outlook (New)";     Process="olk";           Alt="Microsoft.Outlook" },
@@ -388,22 +388,40 @@ function Get-WorkloadProcesses {
                 $statusLabel = "Running — FACT ERP"
             }
 
+            # Threshold lookup
+            $thr       = if ($appThresholds -and $appThresholds.ContainsKey($t.Name)) { $appThresholds[$t.Name] } else { $null }
+            $cpuThr    = if ($thr) { $thr.CPU_Pct } else { $null }
+            $ramThr    = if ($thr) { $thr.RAM_MB  } else { $null }
+            $cpuOver   = if ($cpuThr -and $cpuPct -gt $cpuThr)    { $true } else { $false }
+            $ramOver   = if ($ramThr -and $totalRAM -gt $ramThr)   { $true } else { $false }
+            $appStatus = if ($cpuOver -and $ramOver) { "HIGH CPU+RAM" } elseif ($cpuOver) { "HIGH CPU" } elseif ($ramOver) { "HIGH RAM" } else { "Within Threshold" }
+
             [PSCustomObject]@{
-                App      = $t.Name
-                Running  = $true
-                Instances= $count
-                CPU_Pct  = $cpuPct
-                RAM_MB   = $totalRAM
-                Status   = $statusLabel
+                App       = $t.Name
+                Running   = $true
+                Instances = $count
+                CPU_Pct   = $cpuPct
+                RAM_MB    = $totalRAM
+                CPU_Thr   = $cpuThr
+                RAM_Thr   = $ramThr
+                CPU_Over  = $cpuOver
+                RAM_Over  = $ramOver
+                AppStatus = $appStatus
+                Status    = $statusLabel
             }
         } else {
             [PSCustomObject]@{
-                App      = $t.Name
-                Running  = $false
-                Instances= 0
-                CPU_Pct  = 0
-                RAM_MB   = 0
-                Status   = "Not Running"
+                App       = $t.Name
+                Running   = $false
+                Instances = 0
+                CPU_Pct   = 0
+                RAM_MB    = 0
+                CPU_Thr   = $null
+                RAM_Thr   = $null
+                CPU_Over  = $false
+                RAM_Over  = $false
+                AppStatus = "Not Running"
+                Status    = "Not Running"
             }
         }
     }
@@ -416,7 +434,7 @@ function Get-WorkloadProcesses {
     $chromeProcs = Get-Process -Name "chrome" -ErrorAction SilentlyContinue
     $chromeTabCount = if ($chromeProcs) { ($chromeProcs | Where-Object { $_.MainWindowTitle -ne "" }).Count } else { 0 }
 
-    return @{ Processes = $results; EdgeTabs = $edgeTabCount; ChromeTabs = $chromeTabCount }
+    return @{ Processes = $results; EdgeTabs = $edgeTabCount; ChromeTabs = $chromeTabCount; LaunchLog = @() }
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -615,13 +633,13 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
 
     # ── Hardware upgrade recommendation ──
     $hwRecs = @()
-    if ($sysInfo.RAMTotal -lt 15.5)         { $hwRecs += "RAM: Upgrade to 16 GB minimum / 32 GB recommended" }
-    elseif ($sysInfo.RAMTotal -lt 24)       { $hwRecs += "RAM: Upgrade from $($sysInfo.RAMTotal) GB to 32 GB recommended for sustained workload" }
+    if ($sysInfo.RAMTotal -lt 15.5)      { $hwRecs += "RAM: Upgrade to 16 GB — below minimum threshold for this workload (current: $($sysInfo.RAMTotal) GB)" }
+    elseif ($sysInfo.RAMTotal -lt 8)     { $hwRecs += "RAM: Critically insufficient — $($sysInfo.RAMTotal) GB detected, 16 GB required minimum" }
     if ($perf.DiskStatus -ne "OK" -or $crash.Summary.DiskErrors -gt 0) {
         $hwRecs += "Storage: Replace HDD with SATA SSD (min 256 GB) → upgrade path: SATA SSD → NVMe SSD for best performance"
     }
     if ($perf.RAMStatus -eq "CRITICAL" -and $sysInfo.RAMTotal -ge 15.5) {
-        $hwRecs += "RAM: Available RAM critically low under workload — upgrade to 32 GB even though 16 GB installed"
+        $hwRecs += "RAM: Available RAM critically low under load — consider workload optimisation or app scheduling"
     }
 
     $color = switch ($verdict) { "PASS" { "#27ae60" } "FAIL" { "#e74c3c" } default { "#e67e22" } }
@@ -721,7 +739,7 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
         $resmonNetRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
     }
 
-    # Process rows — CPU as % with mini bar + grand totals
+    # Process rows — CPU as % with mini bar + threshold columns + grand totals
     $procRows    = ""
     $totalCPUAll = 0
     $totalRAMAll = 0
@@ -734,14 +752,19 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
             $totalCPUAll += $p.CPU_Pct
             $totalRAMAll += $p.RAM_MB
             $cpuBarW  = [Math]::Min($p.CPU_Pct, 100)
-            $cpuColor = if ($p.CPU_Pct -ge 40) { "#e74c3c" } elseif ($p.CPU_Pct -ge 20) { "#e67e22" } else { "#27ae60" }
-            $cpuStr   = "<div style='display:flex;align-items:center;gap:6px'>
-                <div style='background:#ecf0f1;border-radius:4px;height:12px;width:80px;flex-shrink:0'>
-                  <div style='background:$cpuColor;width:$($cpuBarW)%;height:100%;border-radius:4px'></div>
-                </div>
-                <span style='font-size:12px'>$($p.CPU_Pct)%</span></div>"
+            $cpuColor = if ($p.CPU_Over) { "#e74c3c" } elseif ($p.CPU_Pct -ge ($p.CPU_Thr * 0.75)) { "#e67e22" } else { "#27ae60" }
+            $ramColor = if ($p.RAM_Over) { "#e74c3c" } elseif ($p.RAM_MB -ge ($p.RAM_Thr * 0.75)) { "#e67e22" } else { "#27ae60" }
+            $cpuThrStr = if ($p.CPU_Thr) { "$($p.CPU_Thr)%" } else { "—" }
+            $ramThrStr = if ($p.RAM_Thr) { "$($p.RAM_Thr) MB" } else { "—" }
+            $cpuStr = "<div style='display:flex;align-items:center;gap:6px'><div style='background:#ecf0f1;border-radius:4px;height:12px;width:80px;flex-shrink:0'><div style='background:$cpuColor;width:$($cpuBarW)%;height:100%;border-radius:4px'></div></div><span style='font-size:12px;color:$cpuColor'>$($p.CPU_Pct)%</span></div>"
+            $thrBadgeColor = switch ($p.AppStatus) { "HIGH CPU+RAM" { "#e74c3c" } "HIGH CPU" { "#e67e22" } "HIGH RAM" { "#e67e22" } default { "#27ae60" } }
+            $thrBadge = "<span style='background:$thrBadgeColor;color:white;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:bold'>$($p.AppStatus)</span>"
         } else {
-            $cpuStr = "—"
+            $cpuStr    = "—"
+            $cpuThrStr = "—"
+            $ramThrStr = "—"
+            $ramColor  = "inherit"
+            $thrBadge  = "<span style='background:#95a5a6;color:white;padding:2px 8px;border-radius:10px;font-size:11px'>Not Running</span>"
         }
 
         $procRows += "<tr>
@@ -749,7 +772,10 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
             <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$badge</td>
             <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;text-align:center'>$instStr</td>
             <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$cpuStr</td>
-            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$ramStr</td></tr>"
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-size:12px;color:#7f8c8d'>$cpuThrStr</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:$ramColor'>$ramStr</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-size:12px;color:#7f8c8d'>$ramThrStr</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$thrBadge</td></tr>"
     }
 
     # Grand total row
@@ -758,19 +784,30 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
     $gtRAMColor= if ($totalRAMAll -ge ($sysInfo.RAMTotal * 1024 * 0.85)) { "#e74c3c" } elseif ($totalRAMAll -ge ($sysInfo.RAMTotal * 1024 * 0.65)) { "#e67e22" } else { "#27ae60" }
     $gtRAMPct  = if ($sysInfo.RAMTotal -gt 0) { [math]::Round(($totalRAMAll / ($sysInfo.RAMTotal * 1024)) * 100, 1) } else { 0 }
     $procRows  += "<tr style='background:#f0f4ff;font-weight:bold'>
-        <td style='padding:10px 12px;border-top:2px solid #c5cae9' colspan='2'>📊 GRAND TOTAL — All Monitored Apps</td>
-        <td style='padding:10px 12px;border-top:2px solid #c5cae9;text-align:center'>—</td>
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9' colspan='3'>📊 GRAND TOTAL — All Monitored Apps</td>
         <td style='padding:10px 12px;border-top:2px solid #c5cae9'>
             <div style='display:flex;align-items:center;gap:6px'>
                 <div style='background:#ecf0f1;border-radius:4px;height:14px;width:80px;flex-shrink:0'>
                   <div style='background:$gtCPUColor;width:$($gtCPUCap)%;height:100%;border-radius:4px'></div>
                 </div>
-                <span style='color:$gtCPUColor'>$($totalCPUAll)% utilized</span>
+                <span style='color:$gtCPUColor'>$($totalCPUAll)%</span>
             </div>
         </td>
-        <td style='padding:10px 12px;border-top:2px solid #c5cae9;color:$gtRAMColor'>
-            $($totalRAMAll) MB &nbsp;<span style='font-weight:normal;font-size:12px'>($gtRAMPct% of $($sysInfo.RAMTotal) GB total)</span>
-        </td></tr>"
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9;color:#7f8c8d;font-size:12px'>—</td>
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9;color:$gtRAMColor'>$($totalRAMAll) MB</td>
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9;color:#7f8c8d;font-size:12px'>$gtRAMPct% of $($sysInfo.RAMTotal) GB</td>
+        <td style='padding:10px 12px;border-top:2px solid #c5cae9'></td></tr>"
+
+    # Launch log rows
+    $launchRows = ""
+    foreach ($l in $workload.LaunchLog) {
+        $lColor = if ($l.Success) { "#27ae60" } else { "#e67e22" }
+        $lIcon  = if ($l.Action -eq "Already Running") { "✅" } elseif ($l.Success) { "🚀" } else { "⚠️" }
+        $launchRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($l.App)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:$lColor'>$lIcon $($l.Action)</td></tr>"
+    }
+    if (-not $launchRows) {
+        $launchRows = "<tr><td colspan='2' style='padding:10px;color:#7f8c8d'>Launch log not available (CrashOnly mode or skipped)</td></tr>"
+    }
 
     # Crash rows
     $crashRows = ""
@@ -993,11 +1030,22 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
 
   <!-- OFFICE WORKLOAD PROCESSES -->
   <div class="section">
-    <h2>💼 Office Workload Processes</h2>
+    <h2>💼 Office Workload Processes — with Hardware Thresholds</h2>
     <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">Edge estimated open windows: <strong>$($workload.EdgeTabs)</strong> &nbsp;|&nbsp; Chrome estimated open windows: <strong>$($workload.ChromeTabs)</strong></p>
+    <p style="color:#7f8c8d;font-size:12px">CPU/RAM thresholds are adaptive — calculated as % of this device's physical $($sysInfo.CPUCores)-core CPU and $($sysInfo.RAMTotal) GB RAM</p>
     <table>
-      <tr><th>Application</th><th>Status</th><th>Instances</th><th>CPU %</th><th>RAM Usage</th></tr>
+      <tr><th>Application</th><th>Status</th><th>Instances</th><th>CPU %</th><th>CPU Threshold</th><th>RAM Used</th><th>RAM Threshold</th><th>Assessment</th></tr>
       $procRows
+    </table>
+  </div>
+
+  <!-- WORKLOAD LAUNCH LOG -->
+  <div class="section">
+    <h2>🚀 Workload Launch Log</h2>
+    <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">Apps that were already running are measured as-is. Apps not found open were launched automatically before the 10-minute measurement began.</p>
+    <table>
+      <tr><th>Application</th><th>Action Taken</th></tr>
+      $launchRows
     </table>
   </div>
 
@@ -1026,6 +1074,141 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
+# SECTION 0 — WORKLOAD LAUNCHER & PRE-TEST APP CHECK
+# Opens required apps if not running, waits for them to settle, then measures
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Per-app executable paths — update these to match your environment
+$AppPaths = @{
+    "Outlook (Classic)" = @(
+        "$env:ProgramFiles\Microsoft Office\root\Office16\OUTLOOK.EXE",
+        "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\OUTLOOK.EXE"
+    )
+    "Edge"              = @("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
+    "Chrome"            = @(
+        "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+        "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+        "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
+    )
+    "FACTENG"           = @(
+        "C:\FACTENG\FACTENG.exe",
+        "C:\Program Files\FACTENG\FACTENG.exe",
+        "C:\FACT\FACTERPNG.exe"
+    )
+    "OneDrive"          = @(
+        "$env:LOCALAPPDATA\Microsoft\OneDrive\OneDrive.exe",
+        "$env:ProgramFiles\Microsoft OneDrive\OneDrive.exe"
+    )
+    "Word"              = @(
+        "$env:ProgramFiles\Microsoft Office\root\Office16\WINWORD.EXE",
+        "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\WINWORD.EXE"
+    )
+    "Excel"             = @(
+        "$env:ProgramFiles\Microsoft Office\root\Office16\EXCEL.EXE",
+        "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\EXCEL.EXE"
+    )
+    "Adobe Acrobat"     = @(
+        "$env:ProgramFiles\Adobe\Acrobat DC\Acrobat\Acrobat.exe",
+        "$env:ProgramFiles\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe",
+        "${env:ProgramFiles(x86)}\Adobe\Acrobat Reader DC\Reader\AcroRd32.exe"
+    )
+}
+
+# Apps that MUST be open for a valid stress test (Kaspersky/OneDrive auto-start; skip Teams/Acrobat)
+$RequiredApps = @{
+    "Outlook (Classic)" = @{ Process = "OUTLOOK";   Alt = "olk"        }
+    "Edge"              = @{ Process = "msedge";    Alt = $null        }
+    "Chrome"            = @{ Process = "chrome";    Alt = $null        }
+    "FACTENG"           = @{ Process = "FACTENG";   Alt = "FACTERPNG"  }
+    "Word"              = @{ Process = "WINWORD";   Alt = $null        }
+    "Excel"             = @{ Process = "EXCEL";     Alt = $null        }
+}
+
+function Start-WorkloadApps {
+    param([switch]$Silent)
+
+    if (-not $Silent) {
+        Write-Host "`n============================================" -ForegroundColor Blue
+        Write-Host "  WORKLOAD LAUNCHER — Pre-Test App Check" -ForegroundColor White
+        Write-Host "============================================" -ForegroundColor Blue
+    }
+
+    $launchLog = @()
+
+    foreach ($appName in $RequiredApps.Keys) {
+        $procName = $RequiredApps[$appName].Process
+        $altName  = $RequiredApps[$appName].Alt
+
+        # Check if already running
+        $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
+        if (-not $running -and $altName) {
+            $running = Get-Process -Name $altName -ErrorAction SilentlyContinue
+        }
+
+        if ($running) {
+            if (-not $Silent) { Write-Host "  ✅ $appName — already running ($($running.Count) instance(s))" -ForegroundColor Green }
+            $launchLog += [PSCustomObject]@{ App=$appName; Action="Already Running"; Success=$true }
+        } else {
+            # Find executable
+            $exePath = $null
+            if ($AppPaths.ContainsKey($appName)) {
+                foreach ($path in $AppPaths[$appName]) {
+                    if (Test-Path $path) { $exePath = $path; break }
+                }
+            }
+
+            if ($exePath) {
+                try {
+                    Start-Process -FilePath $exePath -ErrorAction Stop
+                    if (-not $Silent) { Write-Host "  🚀 $appName — launched from $exePath" -ForegroundColor Cyan }
+                    $launchLog += [PSCustomObject]@{ App=$appName; Action="Launched"; Success=$true }
+                } catch {
+                    if (-not $Silent) { Write-Host "  ⚠️  $appName — launch failed: $_" -ForegroundColor Yellow }
+                    $launchLog += [PSCustomObject]@{ App=$appName; Action="Launch Failed: $_"; Success=$false }
+                }
+            } else {
+                if (-not $Silent) { Write-Host "  ⚠️  $appName — not found. Update AppPaths in script." -ForegroundColor Yellow }
+                $launchLog += [PSCustomObject]@{ App=$appName; Action="Executable Not Found"; Success=$false }
+            }
+        }
+    }
+
+    # Wait for apps to settle before measurement begins
+    if (-not $Silent) {
+        Write-Host "`n  ⏳ Waiting 60 seconds for apps to fully load before measurement..." -ForegroundColor DarkCyan
+    }
+    Start-Sleep -Seconds 60
+
+    return $launchLog
+}
+
+# ── Per-app resource thresholds (% of physical hardware) ─────────────────────
+# These define the MAXIMUM share of device resources each app should consume
+# Thresholds are relative to actual installed RAM/CPU cores — adaptive per device
+function Get-AppThresholds($sysInfo) {
+    $cores  = $sysInfo.CPUCores
+    $ramGB  = $sysInfo.RAMTotal
+
+    # CPU threshold = max % this app should use of total logical CPU
+    # RAM threshold = max MB this app should consume
+    # These are generous ceilings — flagged if exceeded during measurement
+    return @{
+        "Outlook (Classic)" = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.12) }   # 12% RAM
+        "Outlook (New)"     = @{ CPU_Pct = [math]::Round(12 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.10) }   # 10% RAM
+        "Edge"              = @{ CPU_Pct = [math]::Round(25 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.20) }   # 20% RAM (10-16 tabs)
+        "Chrome"            = @{ CPU_Pct = [math]::Round(25 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.20) }   # 20% RAM
+        "FACTENG"           = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.15) }   # 15% RAM
+        "FACT ERP"          = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.15) }   # 15% RAM
+        "OneDrive"          = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.06) }   # 6% RAM
+        "Kaspersky"         = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }   # 8% RAM
+        "Word"              = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }   # 8% RAM
+        "Excel"             = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.10) }   # 10% RAM
+        "Teams"             = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.12) }   # 12% RAM
+        "Adobe Acrobat"     = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }   # 8% RAM
+    }
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
 # MAIN EXECUTION
 # ─────────────────────────────────────────────────────────────────────────────
 if (-not $Silent) {
@@ -1034,8 +1217,15 @@ if (-not $Silent) {
     Write-Host "============================================`n" -ForegroundColor Blue
 }
 
-# Collect data
-$sysInfo  = Get-SystemInfo
+# Collect system info first (needed for adaptive thresholds)
+$sysInfo = Get-SystemInfo
+
+# Step 0 — Launch required apps and wait for settle (skip in CrashOnly mode)
+$launchLog   = @()
+$appThresholds = Get-AppThresholds $sysInfo
+if ($Mode -ne "CrashOnly") {
+    $launchLog = Start-WorkloadApps -Silent:$Silent
+}
 
 $perf = if ($Mode -ne "CrashOnly") {
     Get-PerfSnapshot
@@ -1054,7 +1244,11 @@ $perf = if ($Mode -ne "CrashOnly") {
     }
 }
 
-$workloadData = if ($Mode -ne "CrashOnly") { Get-WorkloadProcesses } else { @{ Processes=@(); EdgeTabs=0; ChromeTabs=0 } }
+$workloadData = if ($Mode -ne "CrashOnly") {
+    $wd = Get-WorkloadProcesses $appThresholds
+    $wd.LaunchLog = $launchLog
+    $wd
+} else { @{ Processes=@(); EdgeTabs=0; ChromeTabs=0; LaunchLog=@() } }
 $crashData    = if ($Mode -ne "PerfOnly")  { Get-WeeklyCrashReport } else { @{ Events=@(); Summary=[PSCustomObject]@{TotalEvents=0;BSODs=0;UnexpectedShutdowns=0;LowMemoryWarnings=0;AppHangs=0;DiskErrors=0;AppCrashes=0;SystemErrors=0} } }
 $verdict      = Get-HealthVerdict $perf $crashData $sysInfo
 
