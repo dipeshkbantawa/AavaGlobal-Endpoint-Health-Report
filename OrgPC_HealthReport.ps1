@@ -315,6 +315,7 @@ function Get-WorkloadProcesses($appThresholds) {
         @{ Name="Edge";              Process="msedge";        Alt=$null },
         @{ Name="Chrome";            Process="chrome";        Alt=$null },
         @{ Name="FACTENG";           Process="FACTENG";       Alt="FACTERPNG" },
+        @{ Name="NAV/ERP";           Process="nav";           Alt="dynamics" },
         @{ Name="OneDrive";          Process="OneDrive";      Alt=$null },
         @{ Name="Kaspersky";         Process="avp";           Alt=$null },
         @{ Name="Word";              Process="WINWORD";       Alt=$null },
@@ -592,54 +593,122 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
     $perfIssues   = @()
     $fitnessScore = 100   # start at 100, deduct per problem
 
-    # ── Performance issues ──
+    # ── Performance issues (HARDWARE) ──
     if ($perf.CPUStatus  -eq "CRITICAL") { $perfIssues  += "CPU critically overloaded ($($perf.AvgCPUPct)%)";         $fitnessScore -= 20 }
     if ($perf.CPUStatus  -eq "WARNING")  { $perfIssues  += "CPU under high load ($($perf.AvgCPUPct)%)";               $fitnessScore -= 10 }
     if ($perf.DiskStatus -eq "CRITICAL") { $perfIssues  += "Disk queue critically high ($($perf.AvgDiskQueue))";      $fitnessScore -= 20 }
     if ($perf.DiskStatus -eq "WARNING")  { $perfIssues  += "Disk queue elevated ($($perf.AvgDiskQueue))";             $fitnessScore -= 10 }
 
-    # ── RAM issues ──
+    # ── RAM issues (HARDWARE) ──
     if ($perf.RAMStatus  -eq "CRITICAL") { $ramIssues   += "Available RAM critically low ($($perf.AvgRAMAvailGB) GB free during workload)"; $fitnessScore -= 25 }
     if ($perf.RAMStatus  -eq "WARNING")  { $ramIssues   += "Available RAM low ($($perf.AvgRAMAvailGB) GB free during workload)";            $fitnessScore -= 15 }
-    if ($sysInfo.RAMTotal -lt 8)         { $ramIssues   += "Only $($sysInfo.RAMTotal) GB total RAM — critically insufficient for workload";  $fitnessScore -= 30 }
-    elseif ($sysInfo.RAMTotal -lt 15.5)  { $ramIssues   += "$($sysInfo.RAMTotal) GB total RAM — below recommended 16 GB for this workload"; $fitnessScore -= 15 }
+    if ($sysInfo.RAMTotal -lt 8)         { $ramIssues   += "Only $($sysInfo.RAMTotal) GB total RAM — critically insufficient for workload";  $fitnessScore -= 40 }
+    elseif ($sysInfo.RAMTotal -lt 14.5)  { $ramIssues   += "$($sysInfo.RAMTotal) GB total RAM — below 16 GB minimum (physical ~15 GB device shows as $($sysInfo.RAMTotal) GB usable)"; $fitnessScore -= 15 }
 
-    # ── Crash/stability issues — hardware-relevant only ──
-    # BSODs and disk errors affect HW sustainability; app crashes and power outages do NOT
-    if ($crash.Summary.BSODs -gt 0)               { $crashIssues += "$($crash.Summary.BSODs) system crash(es) in last 30 days";       $fitnessScore -= ($crash.Summary.BSODs * 15) }
-    if ($crash.Summary.LowMemoryWarnings -gt 0)    { $crashIssues += "$($crash.Summary.LowMemoryWarnings) low memory warning(s) in last 30 days"; $fitnessScore -= ($crash.Summary.LowMemoryWarnings * 5) }
-    if ($crash.Summary.AppHangs -gt 0)             { $crashIssues += "$($crash.Summary.AppHangs) application hang(s) due to resource exhaustion in last 30 days"; $fitnessScore -= ($crash.Summary.AppHangs * 3) }
-    if ($crash.Summary.DiskErrors -gt 0)           { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in last 30 days";     $fitnessScore -= ($crash.Summary.DiskErrors * 8) }
-    # Power outages and app crashes are informational only — not scored against device hardware
+    # ── Disk errors (HARDWARE) ──
+    # Only disk errors count toward fitness; app crashes, hangs, low memory warnings are software issues, not hardware
+    # Disk errors — storage is REPLACEABLE, cap penalty so it doesn't kill a good device
+    # A failing disk needs urgent replacement but the device itself may still be viable
+    if ($crash.Summary.DiskErrors -ge 10)    { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in 30 days — STORAGE FAILURE: Replace drive immediately"; $fitnessScore -= 20 }
+    elseif ($crash.Summary.DiskErrors -ge 5) { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in 30 days — Replace drive soon"; $fitnessScore -= 15 }
+    elseif ($crash.Summary.DiskErrors -gt 0) { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in 30 days — Monitor storage health"; $fitnessScore -= 10 }
+    
+    # ── Detect storage type for precise recommendations ──
+    $storageType = "Unknown"
+    $diskModel = ""
+    try {
+        $diskInfo = Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($diskInfo) {
+            $diskModel = $diskInfo.Model -replace '\s+', ' '
+            if ($diskModel -match "NVMe|M\.2|PCIe") {
+                if ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -lt 0.5) {
+                    $storageType = "NVMe"
+                } else {
+                    $storageType = "PCIe"
+                }
+            } elseif ($diskModel -match "SSD|Solid State|Kingston|Samsung 870|Intel 660p") {
+                $storageType = "SATA SSD"
+            } elseif ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -gt 5) {
+                $storageType = "HDD"
+            } else {
+                $storageType = "SSD"
+            }
+        } else {
+            # Fallback: use latency to guess
+            if ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -gt 10) {
+                $storageType = "HDD"
+            } elseif ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -lt 1) {
+                $storageType = "NVMe"
+            } else {
+                $storageType = "SATA SSD"
+            }
+        }
+    } catch {
+        $storageType = "Unknown"
+    }
+    
+    # === IGNORED (Software issues, NOT hardware) ===
+    # - BSODs/system crashes (OS management)
+    # - Low memory warnings (RAM management)
+    # - App hangs (application performance)
+    # - App crashes (application stability)
+    # - Power outages (infrastructure, not device)
 
     $fitnessScore = [Math]::Max(0, $fitnessScore)
     $issues = $perfIssues + $ramIssues + $crashIssues
 
     # ── 2-Year fitness rating ──
     $twoYearRating = if ($fitnessScore -ge 85) {
-        @{ Label="✅ FIT FOR 2 YEARS";       Color="#27ae60"; Detail="Device performs well under current workload. No major upgrades needed for the next 2 years." }
+        @{ Label="✅ GOOD FOR 2 YEARS";      Color="#27ae60"; Detail="Device performs well under current workload. No major upgrades needed for the next 2 years." }
     } elseif ($fitnessScore -ge 65) {
-        @{ Label="⚠️ MARGINAL — MONITOR";    Color="#e67e22"; Detail="Device can handle current workload but shows strain. RAM upgrade or SSD replacement recommended within 12 months to remain viable for 2 years." }
+        @{ Label="⚠️ REVIEW NEEDED";         Color="#e67e22"; Detail="Device can handle current workload but shows strain. RAM upgrade or SSD replacement recommended within 12 months to remain viable for 2 years." }
     } elseif ($fitnessScore -ge 40) {
-        @{ Label="🔴 NEEDS UPGRADE SOON";    Color="#e67e22"; Detail="Device is struggling under current workload. Upgrade RAM and/or storage within 6 months. Not recommended for 2-year planning without intervention." }
+        @{ Label="🔴 UPGRADE SOON";          Color="#e67e22"; Detail="Device is struggling under current workload. Upgrade RAM and/or storage within 6 months. Not recommended for 2-year planning without intervention." }
     } else {
-        @{ Label="❌ REPLACE — NOT VIABLE";  Color="#e74c3c"; Detail="Device cannot sustain current workload reliably. Frequent crashes or critically low resources indicate this device should be prioritised for replacement." }
+        @{ Label="❌ END OF LIFE";           Color="#e74c3c"; Detail="Device cannot sustain current workload reliably. Critically low resources — prioritise for replacement or major upgrade." }
     }
 
-    # ── Top-level verdict — only hardware/resource issues trigger FAIL ──
-    $verdict = if ($issues.Count -eq 0) { "PASS" }
-               elseif ($fitnessScore -lt 50 -or ($crashIssues | Where-Object { $_ -match "system crash|disk error" })) { "FAIL" }
-               else { "NEEDS ATTENTION" }
+    # ── Top-level verdict — HARDWARE ONLY ──
+    # Software crashes/hangs do NOT affect verdict
+    # Only hardware limitations cause FAIL or NEEDS ATTENTION
+    $verdict = if ($fitnessScore -ge 85) { "PASS" }
+               elseif ($fitnessScore -ge 65) { "NEEDS ATTENTION" }  # Hardware is marginal but adequate
+               else { "FAIL" }  # Hardware is inadequate
 
-    # ── Hardware upgrade recommendation ──
+    # ── Hardware upgrade recommendation (PRECISE) ──
     $hwRecs = @()
-    if ($sysInfo.RAMTotal -lt 15.5)      { $hwRecs += "RAM: Upgrade to 16 GB — below minimum threshold for this workload (current: $($sysInfo.RAMTotal) GB)" }
-    elseif ($sysInfo.RAMTotal -lt 8)     { $hwRecs += "RAM: Critically insufficient — $($sysInfo.RAMTotal) GB detected, 16 GB required minimum" }
-    if ($perf.DiskStatus -ne "OK" -or $crash.Summary.DiskErrors -gt 0) {
-        $hwRecs += "Storage: Replace HDD with SATA SSD (min 256 GB) → upgrade path: SATA SSD → NVMe SSD for best performance"
+    
+    # RAM recommendations
+    if ($sysInfo.RAMTotal -lt 14.5)      { $hwRecs += "🧠 RAM: Upgrade to 16 GB — below minimum threshold (current: $($sysInfo.RAMTotal) GB)" }
+    elseif ($sysInfo.RAMTotal -lt 8)     { $hwRecs += "🧠 RAM: Critically insufficient — $($sysInfo.RAMTotal) GB detected, 16 GB required" }
+    
+    # Storage recommendations — PRECISE based on detected type and issues
+    if ($crash.Summary.DiskErrors -gt 0) {
+        # Storage has errors - recommend upgrade with path based on current type
+        if ($storageType -eq "HDD") {
+            $hwRecs += "💾 STORAGE FAILURE: $($crash.Summary.DiskErrors) disk errors on HDD — Replace with SATA SSD (256GB min) immediately"
+            $hwRecs += "💾 UPGRADE PATH: HDD → SATA SSD (current) → NVMe SSD (within 12 months)"
+        } elseif ($storageType -eq "SATA SSD") {
+            $hwRecs += "💾 STORAGE FAILURE: $($crash.Summary.DiskErrors) disk errors on SATA SSD — Replace with NVMe SSD (256GB min)"
+            $hwRecs += "💾 REASON: NVMe is more reliable and faster than SATA"
+        } elseif ($storageType -in @("NVMe", "PCIe")) {
+            $hwRecs += "💾 STORAGE FAILURE: $($crash.Summary.DiskErrors) disk errors detected on $storageType — Replace drive immediately"
+        } else {
+            $hwRecs += "💾 STORAGE FAILURE: $($crash.Summary.DiskErrors) disk errors detected — Storage type: $storageType — Replace immediately"
+        }
+    } elseif ($perf.DiskStatus -eq "CRITICAL" -or ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -gt 15)) {
+        # Storage performance issues - recommend upgrade path based on type
+        if ($storageType -eq "HDD") {
+            $hwRecs += "💾 STORAGE SLOW: HDD latency is $($perf.DiskLatReadMs)ms (HDD threshold: >10ms)"
+            $hwRecs += "💾 UPGRADE: HDD → SATA SSD (256GB) → NVMe SSD for optimal performance"
+        } elseif ($storageType -eq "SATA SSD") {
+            $hwRecs += "💾 STORAGE IMPROVING: SATA SSD latency is $($perf.DiskLatReadMs)ms (acceptable but aging)"
+            $hwRecs += "💾 PLAN: Upgrade to NVMe SSD within 6-12 months for better performance"
+        }
     }
-    if ($perf.RAMStatus -eq "CRITICAL" -and $sysInfo.RAMTotal -ge 15.5) {
-        $hwRecs += "RAM: Available RAM critically low under load — consider workload optimisation or app scheduling"
+    
+    if ($perf.RAMStatus -eq "CRITICAL" -and $sysInfo.RAMTotal -ge 14.5) {
+        $hwRecs += "⚠️ RAM: Available RAM critically low under load — consider workload optimisation"
     }
 
     $color = switch ($verdict) { "PASS" { "#27ae60" } "FAIL" { "#e74c3c" } default { "#e67e22" } }
@@ -654,6 +723,8 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
         FitnessScore   = $fitnessScore
         TwoYearRating  = $twoYearRating
         HWRecommendations = $hwRecs
+        StorageType    = $storageType
+        DiskModel      = $diskModel
     }
 }
 
