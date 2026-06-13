@@ -113,7 +113,284 @@ function Get-SystemInfo {
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SECTION 2 — LIVE PERFORMANCE SNAPSHOT (30-minute sample)
+# SECTION 1B — SMART DRIVE HEALTH
+# ─────────────────────────────────────────────────────────────────────────────
+function Get-SMARTData {
+    $smartResults = @()
+    
+    try {
+        # Get all physical drives
+        $drives = Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue
+        
+        foreach ($drive in $drives) {
+            $model    = $drive.Model -replace '\s+', ' '
+            $serial   = $drive.SerialNumber
+            $sizeGB   = [math]::Round($drive.Size / 1GB, 0)
+            $mediaType = "Unknown"
+            $health    = "Unknown"
+            $healthColor = "#7f8c8d"
+            $tempC     = $null
+            $powerOnHrs = $null
+            $reallocSectors = 0
+            $pendingSectors  = 0
+            $uncorrectable   = 0
+            $wearLevel       = $null
+            
+            # Detect media type
+            if ($model -match "NVMe|M\.2|PCIe") { $mediaType = "NVMe SSD" }
+            elseif ($model -match "SSD|Solid State|Kingston|Samsung.*[78]\d0|Intel.*\d{3}p") { $mediaType = "SATA SSD" }
+            else { $mediaType = "HDD" }
+
+            # Try Get-PhysicalDisk for health & media type (Windows 8+)
+            try {
+                $pd = Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object {
+                    $_.FriendlyName -like "*$($drive.Model.Substring(0, [math]::Min(10, $drive.Model.Length)))*"
+                } | Select-Object -First 1
+                
+                if ($pd) {
+                    $health = switch ($pd.HealthStatus) {
+                        "Healthy"  { "Healthy" }
+                        "Warning"  { "Warning" }
+                        "Unhealthy"{ "Failed"  }
+                        default    { $pd.HealthStatus }
+                    }
+                    if ($pd.MediaType -ne "Unspecified") { $mediaType = $pd.MediaType }
+                    $healthColor = switch ($health) {
+                        "Healthy" { "#27ae60" }
+                        "Warning" { "#e67e22" }
+                        "Failed"  { "#e74c3c" }
+                        default   { "#7f8c8d" }
+                    }
+                }
+            } catch {}
+
+            # Try StorageReliabilityCounter for detailed SMART values
+            try {
+                $rel = Get-Disk -ErrorAction SilentlyContinue | 
+                       Where-Object { $_.FriendlyName -like "*$($model.Substring(0,[math]::Min(8,$model.Length)))*" } |
+                       Get-StorageReliabilityCounter -ErrorAction SilentlyContinue | Select-Object -First 1
+                
+                if ($rel) {
+                    if ($rel.Temperature -gt 0)           { $tempC = $rel.Temperature }
+                    if ($rel.PowerOnHours -gt 0)          { $powerOnHrs = $rel.PowerOnHours }
+                    if ($rel.ReadErrorsUncorrected -gt 0) { $uncorrectable = $rel.ReadErrorsUncorrected }
+                    if ($rel.Wear -gt 0)                  { $wearLevel = $rel.Wear }
+                }
+            } catch {}
+
+            # Try WMI SMART data for reallocated/pending sectors
+            try {
+                $smartData = Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictData -ErrorAction SilentlyContinue
+                if ($smartData) {
+                    $smartEntry = $smartData | Where-Object { $_.InstanceName -like "*SCSI*$($serial.Substring(0,[math]::Min(8,$serial.Length)))*" } | Select-Object -First 1
+                    if ($smartEntry -and $smartEntry.VendorSpecific) {
+                        # SMART attribute 5  = Reallocated Sectors Count
+                        # SMART attribute 196 = Reallocated Event Count
+                        # SMART attribute 197 = Current Pending Sectors
+                        # SMART attribute 198 = Uncorrectable Sector Count
+                        # Bytes 3+4 of each 12-byte attribute block
+                        $vs = $smartEntry.VendorSpecific
+                        for ($i = 2; $i -lt $vs.Length - 11; $i += 12) {
+                            $attrId = $vs[$i]
+                            $rawVal = $vs[$i+5]
+                            switch ($attrId) {
+                                5   { if ($rawVal -gt 0) { $reallocSectors = $rawVal } }
+                                197 { if ($rawVal -gt 0) { $pendingSectors  = $rawVal } }
+                                198 { if ($rawVal -gt 0) { $uncorrectable   = [math]::Max($uncorrectable, $rawVal) } }
+                            }
+                        }
+                    }
+                }
+            } catch {}
+
+            # SMART failure prediction (Windows WMI)
+            $failurePredicted = $false
+            try {
+                $fp = Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue
+                if ($fp) {
+                    $fpEntry = $fp | Select-Object -First 1
+                    if ($fpEntry.PredictFailure) { $failurePredicted = $true }
+                }
+            } catch {}
+
+            # Determine overall health if still Unknown
+            if ($health -eq "Unknown") {
+                $health = if ($failurePredicted -or $uncorrectable -gt 0 -or $reallocSectors -gt 10) { "Failed" }
+                          elseif ($reallocSectors -gt 0 -or $pendingSectors -gt 0) { "Warning" }
+                          else { "Healthy" }
+                $healthColor = switch ($health) {
+                    "Healthy" { "#27ae60" }
+                    "Warning" { "#e67e22" }
+                    "Failed"  { "#e74c3c" }
+                    default   { "#7f8c8d" }
+                }
+            }
+
+            # Power-on hours to years/days
+            $powerOnStr = if ($powerOnHrs) {
+                $yrs  = [math]::Floor($powerOnHrs / 8760)
+                $days = [math]::Floor(($powerOnHrs % 8760) / 24)
+                if ($yrs -gt 0) { "${yrs}y ${days}d ($powerOnHrs hrs)" } else { "${days}d ($powerOnHrs hrs)" }
+            } else { "—" }
+
+            # Wear level (SSD endurance - 0 = new, 100 = end of life)
+            $wearStr = if ($null -ne $wearLevel) { "$wearLevel% worn" } else { "—" }
+            $wearColor = if ($null -ne $wearLevel) {
+                if ($wearLevel -ge 90) { "#e74c3c" } elseif ($wearLevel -ge 70) { "#e67e22" } else { "#27ae60" }
+            } else { "#7f8c8d" }
+
+            $smartResults += [PSCustomObject]@{
+                Drive           = $drive.DeviceID
+                Model           = $model
+                Serial          = $serial
+                SizeGB          = $sizeGB
+                MediaType       = $mediaType
+                Health          = $health
+                HealthColor     = $healthColor
+                TempC           = $tempC
+                PowerOnHours    = $powerOnHrs
+                PowerOnStr      = $powerOnStr
+                ReallocSectors  = $reallocSectors
+                PendingSectors  = $pendingSectors
+                Uncorrectable   = $uncorrectable
+                WearLevel       = $wearLevel
+                WearStr         = $wearStr
+                WearColor       = $wearColor
+                FailurePredicted= $failurePredicted
+            }
+        }
+    } catch {
+        # Return empty if SMART not accessible
+    }
+    
+    return $smartResults
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 1C — BATTERY HEALTH (Laptops only)
+# ─────────────────────────────────────────────────────────────────────────────
+function Get-BatteryHealth {
+    $batteryInfo = @()
+    
+    try {
+        # Check if device has a battery
+        $batteries = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue
+        if (-not $batteries -or $batteries.Count -eq 0) {
+            return @()  # Desktop — no battery
+        }
+        
+        foreach ($bat in $batteries) {
+            $name         = $bat.Name -replace '\s+', ' '
+            $statusCode   = $bat.BatteryStatus
+            $estimatedPct = $bat.EstimatedChargeRemaining
+            $runtime      = $bat.EstimatedRunTime  # minutes
+
+            $statusText = switch ($statusCode) {
+                1  { "Discharging" }
+                2  { "On AC Power (Full)" }
+                3  { "Fully Charged" }
+                4  { "Low" }
+                5  { "Critical" }
+                6  { "Charging" }
+                7  { "Charging + High" }
+                8  { "Charging + Low" }
+                9  { "Charging + Critical" }
+                10 { "Undefined" }
+                11 { "Partially Charged" }
+                default { "Unknown" }
+            }
+
+            # Get detailed battery data via powercfg battery report (most accurate)
+            $designCap  = $null
+            $fullCap    = $null
+            $cycleCnt   = $null
+            $healthPct  = $null
+            $chemistry  = "—"
+            $mfgDate    = "—"
+
+            try {
+                # Run powercfg battery report
+                $rptPath = "$env:TEMP\battery_report_$PID.xml"
+                $null = & powercfg.exe /batteryreport /xml /output $rptPath 2>$null
+                Start-Sleep -Milliseconds 1500
+                
+                if (Test-Path $rptPath) {
+                    [xml]$xml = Get-Content $rptPath -ErrorAction SilentlyContinue
+                    
+                    # Extract from XML
+                    $batNode = $xml.BatteryReport.Batteries.Battery | Select-Object -First 1
+                    if ($batNode) {
+                        if ($batNode.DesignCapacity)      { $designCap  = [int]$batNode.DesignCapacity }
+                        if ($batNode.FullChargeCapacity)  { $fullCap    = [int]$batNode.FullChargeCapacity }
+                        if ($batNode.CycleCount)          { $cycleCnt   = [int]$batNode.CycleCount }
+                        if ($batNode.Chemistry)           { $chemistry  = $batNode.Chemistry }
+                        if ($batNode.ManufactureDate)     { $mfgDate    = $batNode.ManufactureDate }
+                    }
+                    
+                    Remove-Item $rptPath -Force -ErrorAction SilentlyContinue
+                }
+            } catch {}
+
+            # Fallback to WMI for capacity
+            if ($null -eq $designCap -or $null -eq $fullCap) {
+                try {
+                    $batStatic = Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if ($batStatic -and $batStatic.DesignedCapacity -gt 0) { $designCap = $batStatic.DesignedCapacity }
+                    
+                    $batFull = Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if ($batFull -and $batFull.FullChargedCapacity -gt 0) { $fullCap = $batFull.FullChargedCapacity }
+                    
+                    $batCycle = Get-CimInstance -Namespace root\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1
+                    if ($batCycle) { $cycleCnt = $batCycle.CycleCount }
+                } catch {}
+            }
+
+            # Calculate health %
+            if ($designCap -and $fullCap -and $designCap -gt 0) {
+                $healthPct = [math]::Round(($fullCap / $designCap) * 100, 1)
+            }
+
+            # Health rating
+            $healthRating = if ($null -ne $healthPct) {
+                if ($healthPct -ge 80)     { "Good" }
+                elseif ($healthPct -ge 60) { "Fair — Replace within 6-12 months" }
+                elseif ($healthPct -ge 40) { "Poor — Replace soon" }
+                else                       { "Critical — Replace immediately" }
+            } else { "Unknown — Run powercfg /batteryreport manually" }
+
+            $healthColor = if ($null -ne $healthPct) {
+                if ($healthPct -ge 80) { "#27ae60" }
+                elseif ($healthPct -ge 60) { "#e67e22" }
+                else { "#e74c3c" }
+            } else { "#7f8c8d" }
+
+            # Runtime string
+            $runtimeStr = if ($runtime -and $runtime -lt 65535) {
+                "$([math]::Floor($runtime/60))h $($runtime % 60)m estimated remaining"
+            } else { "—" }
+
+            $batteryInfo += [PSCustomObject]@{
+                Name          = $name
+                Chemistry     = $chemistry
+                MfgDate       = $mfgDate
+                StatusText    = $statusText
+                ChargePct     = $estimatedPct
+                RuntimeStr    = $runtimeStr
+                DesignCapMAh  = $designCap
+                FullCapMAh    = $fullCap
+                CycleCount    = $cycleCnt
+                HealthPct     = $healthPct
+                HealthRating  = $healthRating
+                HealthColor   = $healthColor
+            }
+        }
+    } catch {}
+    
+    return $batteryInfo
+}
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 2 — LIVE PERFORMANCE SNAPSHOT (10-minute sample)
 # ─────────────────────────────────────────────────────────────────────────────
 function Get-PerfSnapshot {
     if (-not $Silent) {
@@ -711,6 +988,19 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
         $hwRecs += "⚠️ RAM: Available RAM critically low under load — consider workload optimisation"
     }
 
+    # Battery recommendations (laptops only)
+    foreach ($b in $batteryData) {
+        if ($b.HealthPct -lt 40) {
+            $hwRecs += "🔋 BATTERY CRITICAL: $($b.HealthPct)% health — Replace battery immediately"
+            $fitnessScore -= 10
+        } elseif ($b.HealthPct -lt 60) {
+            $hwRecs += "🔋 BATTERY POOR: $($b.HealthPct)% health — Replace battery within 3 months"
+            $fitnessScore -= 5
+        } elseif ($b.HealthPct -lt 80) {
+            $hwRecs += "🔋 BATTERY FAIR: $($b.HealthPct)% health — Plan battery replacement within 12 months"
+        }
+    }
+
     $color = switch ($verdict) { "PASS" { "#27ae60" } "FAIL" { "#e74c3c" } default { "#e67e22" } }
 
     return @{
@@ -731,7 +1021,7 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 6 — HTML REPORT GENERATOR
 # ─────────────────────────────────────────────────────────────────────────────
-function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
+function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData, $batteryData) {
 
     function StatusBadge($status) {
         $color = if     ($status -match "^Running")    { "#27ae60" }
@@ -766,7 +1056,73 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
             </td></tr>"
     }
 
-    # ── Pre-build resmon table rows (avoids complex $() blocks inside here-string) ──
+    # ── Pre-build SMART rows ──
+    $smartRows = ""
+    foreach ($s in $smartData) {
+        $tempStr    = if ($s.TempC)         { "$($s.TempC)°C $(if($s.TempC -gt 55){'⚠️ HOT'}elseif($s.TempC -gt 45){'Warm'}else{'OK'})" } else { "—" }
+        $reallocStr = if ($s.ReallocSectors -gt 0) { "<span style='color:#e74c3c;font-weight:bold'>$($s.ReallocSectors) ⚠️</span>" } else { "<span style='color:#27ae60'>0 ✓</span>" }
+        $pendingStr = if ($s.PendingSectors  -gt 0) { "<span style='color:#e74c3c;font-weight:bold'>$($s.PendingSectors) ⚠️</span>" } else { "<span style='color:#27ae60'>0 ✓</span>" }
+        $uncorrStr  = if ($s.Uncorrectable   -gt 0) { "<span style='color:#e74c3c;font-weight:bold'>$($s.Uncorrectable) ⚠️</span>" } else { "<span style='color:#27ae60'>0 ✓</span>" }
+        $wearCell   = if ($s.WearStr -ne "—") { "<span style='color:$($s.WearColor);font-weight:bold'>$($s.WearStr)</span>" } else { "—" }
+        $failCell   = if ($s.FailurePredicted) { "<span style='color:#e74c3c;font-weight:800'>⚠️ YES — Replace ASAP</span>" } else { "<span style='color:#27ae60'>No</span>" }
+        $smartRows += "<tr>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'><b>$($s.Model)</b><br><span style='color:#7f8c8d;font-size:11px'>$($s.Serial) &nbsp;·&nbsp; $($s.MediaType) &nbsp;·&nbsp; $($s.SizeGB) GB</span></td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$($s.HealthColor)'>$($s.Health)</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$failCell</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$tempStr</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$($s.PowerOnStr)</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$reallocStr</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$pendingStr</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$uncorrStr</td>
+            <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$wearCell</td>
+        </tr>"
+    }
+    if (-not $smartRows) {
+        $smartRows = "<tr><td colspan='9' style='padding:12px;color:#7f8c8d;text-align:center'>SMART data not available — requires admin privileges or WMI access</td></tr>"
+    }
+
+    # ── Pre-build Battery rows (Laptops only) ──
+    $batteryRows = ""
+    $batterySection = ""
+    foreach ($b in $batteryData) {
+        $hpct    = if ($b.HealthPct)       { "$($b.HealthPct)%" } else { "—" }
+        $des     = if ($b.DesignCapMAh)    { "$($b.DesignCapMAh) mWh" } else { "—" }
+        $ful     = if ($b.FullCapMAh)      { "$($b.FullCapMAh) mWh" } else { "—" }
+        $cyc     = if ($b.CycleCount)      { $b.CycleCount } else { "—" }
+        $chg     = if ($b.ChargePct)       { "$($b.ChargePct)%" } else { "—" }
+        $barW    = if ($b.HealthPct)       { [math]::Min($b.HealthPct, 100) } else { 0 }
+        $batteryRows += "<tr>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'><b>$($b.Name)</b><br><span style='color:#7f8c8d;font-size:11px'>Chemistry: $($b.Chemistry) &nbsp;·&nbsp; Manufactured: $($b.MfgDate)</span></td>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'><span style='color:$($b.HealthColor);font-weight:bold'>$($b.StatusText)</span></td>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$chg</td>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>
+                <div style='display:flex;align-items:center;gap:8px'>
+                    <div style='background:#ecf0f1;border-radius:6px;height:14px;width:100px'>
+                        <div style='background:$($b.HealthColor);width:$($barW)%;height:100%;border-radius:6px'></div>
+                    </div>
+                    <span style='color:$($b.HealthColor);font-weight:bold'>$hpct</span>
+                </div>
+            </td>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$des</td>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$ful</td>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$cyc</td>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$($b.RuntimeStr)</td>
+            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1;font-size:12px;color:$($b.HealthColor)'>$($b.HealthRating)</td>
+        </tr>"
+    }
+    if ($batteryData.Count -gt 0) {
+        $batterySection = @"
+  <!-- BATTERY HEALTH -->
+  <div class="section">
+    <h2>🔋 Battery Health (Laptop)</h2>
+    <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">Battery wear is normal — &gt;80% health = Good, 60-80% = Replace within 12 months, &lt;60% = Replace soon</p>
+    <table>
+      <tr><th>Battery</th><th>Status</th><th>Current Charge</th><th>Health (Wear %)</th><th>Design Capacity</th><th>Full Charge Capacity</th><th>Cycle Count</th><th>Est. Runtime</th><th>Assessment</th></tr>
+      $batteryRows
+    </table>
+  </div>
+"@
+    }
     # Top CPU rows
     $resmonCPURows = ""
     if ($perf.TopCPUProcs) {
@@ -1047,6 +1403,18 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict) {
       $diskRows
     </table>
   </div>
+
+  <!-- SMART DRIVE HEALTH -->
+  <div class="section">
+    <h2>🩺 SMART Drive Health</h2>
+    <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">Reallocated/Pending/Uncorrectable sectors &gt; 0 indicate failing storage — replace drive immediately</p>
+    <table>
+      <tr><th>Drive Model / Serial</th><th>Health</th><th>Failure Predicted</th><th>Temperature</th><th>Power-On Time</th><th>Reallocated Sectors</th><th>Pending Sectors</th><th>Uncorrectable</th><th>SSD Wear Level</th></tr>
+      $smartRows
+    </table>
+  </div>
+
+  $batterySection
 
   <!-- LIVE PERFORMANCE -->
   <div class="section">
@@ -1383,7 +1751,10 @@ if (-not $Silent) {
 }
 
 # Collect system info first (needed for adaptive thresholds)
-$sysInfo = Get-SystemInfo
+$sysInfo      = Get-SystemInfo
+$smartData    = Get-SMARTData
+$batteryData  = Get-BatteryHealth
+$isLaptop     = ($batteryData.Count -gt 0)
 
 # Step 0 — Launch required apps and wait for settle (skip in CrashOnly mode)
 $launchLog   = @()
@@ -1452,7 +1823,7 @@ if ($Mode -ne "CrashOnly") {
 }
 
 # Generate HTML report
-$html = New-HTMLReport $sysInfo $perf $workloadData $crashData $verdict
+$html = New-HTMLReport $sysInfo $perf $workloadData $crashData $verdict $smartData $batteryData
 $html | Out-File -FilePath $ReportFile -Encoding UTF8 -Force
 
 # Console summary
