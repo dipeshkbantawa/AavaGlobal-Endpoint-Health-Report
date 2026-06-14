@@ -14,7 +14,7 @@ param(
     [ValidateSet("Full","CrashOnly","PerfOnly")]
     [string]$Mode = "Full",
     [switch]$Silent,
-    [string]$OutputFolder = "\\10.10.15.10\Public\Esskay_Device_Health_Report",
+    [string]$OutputFolder = "\\10.10.15.10\Software\Device Health Checkup (83_84)\Device Health Checkup of NDPL",
     [string]$NASUser     = "admin",
     [string]$NASPassword = "admin"
 )
@@ -35,7 +35,6 @@ $ReportDate = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 $WeekAgo  = (Get-Date).AddDays(-30)
 
 if (-not (Test-Path $OutputFolder)) {
-    # Attempt to map NAS with stored credentials
     $SecurePass = ConvertTo-SecureString $NASPassword -AsPlainText -Force
     $Cred       = New-Object System.Management.Automation.PSCredential($NASUser, $SecurePass)
     try {
@@ -54,18 +53,91 @@ $ReportFile = "$OutputFolder\${PCName}_HealthReport_${DateTime}.html"
 $CSVFile    = "$OutputFolder\${PCName}_PerfSnapshot_${DateTime}.csv"
 
 # ── Thresholds ───────────────────────────────────────────────────────────────
-$T_CPU_Warn     = 70   # % CPU warning
-$T_CPU_Crit     = 90   # % CPU critical
-$T_RAM_Warn_GB  = 2    # Available RAM warning (GB)
-$T_RAM_Crit_GB  = 1    # Available RAM critical (GB)
-$T_DiskQ_Warn   = 1    # Disk queue length warning
-$T_DiskQ_Crit   = 2    # Disk queue length critical
-$T_PageFault    = 1000 # Page faults/sec warning
+$T_CPU_Warn     = 70
+$T_CPU_Crit     = 90
+$T_RAM_Warn_GB  = 2
+$T_RAM_Crit_GB  = 1
+$T_DiskQ_Warn   = 1
+$T_DiskQ_Crit   = 2
+$T_PageFault    = 1000
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 0A — DEVICE TYPE DETECTION (Laptop vs Desktop)
+# 3-layer strategy: Nomenclature → WMI Battery → Chassis Type
+# Nomenclature: LAP-XXXX-XX = Laptop | PC-XXXX-XX = Desktop (not enforced)
+# ─────────────────────────────────────────────────────────────────────────────
+function Get-DeviceType {
+    $deviceName = $env:COMPUTERNAME
+
+    # ── Layer 1: Org nomenclature (fast, reliable when followed) ──
+    # Pattern: LAP-<alphanum>-<site> or PC-<alphanum>-<site>
+    # Examples: LAP-ABCD-HO, PC-DBFJ-BO
+    if ($deviceName -match '^LAP[-_]') {
+        return [PSCustomObject]@{
+            IsLaptop        = $true
+            DeviceType      = "LAPTOP"
+            DetectionMethod = "Nomenclature (LAP- prefix)"
+            ChassisType     = $null
+        }
+    }
+    if ($deviceName -match '^PC[-_]') {
+        return [PSCustomObject]@{
+            IsLaptop        = $false
+            DeviceType      = "DESKTOP"
+            DetectionMethod = "Nomenclature (PC- prefix)"
+            ChassisType     = $null
+        }
+    }
+
+    # ── Layer 2: WMI Battery presence (works on most modern laptops) ──
+    # Note: some UPS-attached desktops may return a battery here — Layer 3 validates
+    $wmiBattery = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue
+    $hasBattery = ($wmiBattery -and $wmiBattery.Count -gt 0)
+
+    # ── Layer 3: Chassis type (definitive hardware signal) ──
+    # Chassis codes: 8=Portable, 9=Laptop, 10=Notebook, 11=Hand Held,
+    #                14=Sub Notebook, 31=Convertible, 32=Detachable
+    $laptopChassisCodes = @(8, 9, 10, 11, 14, 30, 31, 32)
+    $chassisType = $null
+    $chassisIsLaptop = $false
+    try {
+        $enclosure = Get-CimInstance Win32_SystemEnclosure -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($enclosure -and $enclosure.ChassisTypes) {
+            $chassisType = $enclosure.ChassisTypes[0]
+            $chassisIsLaptop = ($chassisType -in $laptopChassisCodes)
+        }
+    } catch {}
+
+    # Resolve: chassis takes priority over WMI battery (catches UPS false-positives)
+    if ($chassisType -ne $null) {
+        $chassisLabel = switch ($chassisType) {
+            8  { "Portable" }   9  { "Laptop" }    10 { "Notebook" }
+            11 { "Hand Held" }  14 { "Sub Notebook" } 30 { "Tablet" }
+            31 { "Convertible" } 32 { "Detachable" }
+            3  { "Desktop" }    4  { "Low Profile Desktop" } 5 { "Pizza Box" }
+            6  { "Mini Tower" } 7  { "Tower" }     default { "Type $chassisType" }
+        }
+        return [PSCustomObject]@{
+            IsLaptop        = $chassisIsLaptop
+            DeviceType      = if ($chassisIsLaptop) { "LAPTOP" } else { "DESKTOP" }
+            DetectionMethod = "Chassis Type ($chassisLabel)"
+            ChassisType     = $chassisType
+        }
+    }
+
+    # ── Final fallback: trust WMI battery if chassis unavailable ──
+    return [PSCustomObject]@{
+        IsLaptop        = $hasBattery
+        DeviceType      = if ($hasBattery) { "LAPTOP" } else { "DESKTOP" }
+        DetectionMethod = if ($hasBattery) { "WMI Battery Detected" } else { "No Battery / WMI" }
+        ChassisType     = $null
+    }
+}
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 1 — SYSTEM INFO
 # ─────────────────────────────────────────────────────────────────────────────
-function Get-SystemInfo {
+function Get-SystemInfo($deviceTypeInfo) {
     $os  = Get-CimInstance Win32_OperatingSystem
     $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
     $cs  = Get-CimInstance Win32_ComputerSystem
@@ -78,7 +150,6 @@ function Get-SystemInfo {
     $uptime      = (Get-Date) - $os.LastBootUpTime
     $uptimeStr   = "{0}d {1}h {2}m" -f $uptime.Days, $uptime.Hours, $uptime.Minutes
 
-    # Disks
     $disks = Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | ForEach-Object {
         $freeGB  = [math]::Round($_.FreeSpace / 1GB, 2)
         $totalGB = [math]::Round($_.Size / 1GB, 2)
@@ -92,25 +163,31 @@ function Get-SystemInfo {
     }
 
     return [PSCustomObject]@{
-        PCName       = $PCName
-        User         = $User
-        OS           = $os.Caption
-        OSBuild      = $os.BuildNumber
-        CPU          = $cpu.Name
-        CPUCores     = $cpu.NumberOfCores
-        CPUThreads   = $cpu.NumberOfLogicalProcessors
-        RAMTotal     = $ramGB
-        RAMAvailGB   = $availRamGB
-        RAMUsedGB    = $usedRamGB
-        RAMUsedPct   = $ramUsedPct
-        Uptime       = $uptimeStr
-        LastBoot     = $os.LastBootUpTime
-        Manufacturer = $cs.Manufacturer
-        Model        = $cs.Model
-        BIOSVersion  = $bios.SMBIOSBIOSVersion
-        Disks        = $disks
+        PCName          = $PCName
+        User            = $User
+        OS              = $os.Caption
+        OSBuild         = $os.BuildNumber
+        CPU             = $cpu.Name
+        CPUCores        = $cpu.NumberOfCores
+        CPUThreads      = $cpu.NumberOfLogicalProcessors
+        RAMTotal        = $ramGB
+        RAMAvailGB      = $availRamGB
+        RAMUsedGB       = $usedRamGB
+        RAMUsedPct      = $ramUsedPct
+        Uptime          = $uptimeStr
+        LastBoot        = $os.LastBootUpTime
+        Manufacturer    = $cs.Manufacturer
+        Model           = $cs.Model
+        BIOSVersion     = $bios.SMBIOSBIOSVersion
+        Disks           = $disks
+        # Device type fields
+        DeviceType      = $deviceTypeInfo.DeviceType
+        IsLaptop        = $deviceTypeInfo.IsLaptop
+        DetectionMethod = $deviceTypeInfo.DetectionMethod
+        ChassisType     = $deviceTypeInfo.ChassisType
     }
 }
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 1B — SMART DRIVE HEALTH
@@ -119,7 +196,6 @@ function Get-SMARTData {
     $smartResults = @()
     
     try {
-        # Get all physical drives
         $drives = Get-CimInstance Win32_DiskDrive -ErrorAction SilentlyContinue
         
         foreach ($drive in $drives) {
@@ -136,12 +212,10 @@ function Get-SMARTData {
             $uncorrectable   = 0
             $wearLevel       = $null
             
-            # Detect media type
             if ($model -match "NVMe|M\.2|PCIe") { $mediaType = "NVMe SSD" }
             elseif ($model -match "SSD|Solid State|Kingston|Samsung.*[78]\d0|Intel.*\d{3}p") { $mediaType = "SATA SSD" }
             else { $mediaType = "HDD" }
 
-            # Try Get-PhysicalDisk for health & media type (Windows 8+)
             try {
                 $pd = Get-PhysicalDisk -ErrorAction SilentlyContinue | Where-Object {
                     $_.FriendlyName -like "*$($drive.Model.Substring(0, [math]::Min(10, $drive.Model.Length)))*"
@@ -164,7 +238,6 @@ function Get-SMARTData {
                 }
             } catch {}
 
-            # Try StorageReliabilityCounter for detailed SMART values
             try {
                 $rel = Get-Disk -ErrorAction SilentlyContinue | 
                        Where-Object { $_.FriendlyName -like "*$($model.Substring(0,[math]::Min(8,$model.Length)))*" } |
@@ -178,17 +251,11 @@ function Get-SMARTData {
                 }
             } catch {}
 
-            # Try WMI SMART data for reallocated/pending sectors
             try {
                 $smartData = Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictData -ErrorAction SilentlyContinue
                 if ($smartData) {
                     $smartEntry = $smartData | Where-Object { $_.InstanceName -like "*SCSI*$($serial.Substring(0,[math]::Min(8,$serial.Length)))*" } | Select-Object -First 1
                     if ($smartEntry -and $smartEntry.VendorSpecific) {
-                        # SMART attribute 5  = Reallocated Sectors Count
-                        # SMART attribute 196 = Reallocated Event Count
-                        # SMART attribute 197 = Current Pending Sectors
-                        # SMART attribute 198 = Uncorrectable Sector Count
-                        # Bytes 3+4 of each 12-byte attribute block
                         $vs = $smartEntry.VendorSpecific
                         for ($i = 2; $i -lt $vs.Length - 11; $i += 12) {
                             $attrId = $vs[$i]
@@ -203,7 +270,6 @@ function Get-SMARTData {
                 }
             } catch {}
 
-            # SMART failure prediction (Windows WMI)
             $failurePredicted = $false
             try {
                 $fp = Get-CimInstance -Namespace root\wmi -ClassName MSStorageDriver_FailurePredictStatus -ErrorAction SilentlyContinue
@@ -213,7 +279,6 @@ function Get-SMARTData {
                 }
             } catch {}
 
-            # Determine overall health if still Unknown
             if ($health -eq "Unknown") {
                 $health = if ($failurePredicted -or $uncorrectable -gt 0 -or $reallocSectors -gt 10) { "Failed" }
                           elseif ($reallocSectors -gt 0 -or $pendingSectors -gt 0) { "Warning" }
@@ -226,14 +291,12 @@ function Get-SMARTData {
                 }
             }
 
-            # Power-on hours to years/days
             $powerOnStr = if ($powerOnHrs) {
                 $yrs  = [math]::Floor($powerOnHrs / 8760)
                 $days = [math]::Floor(($powerOnHrs % 8760) / 24)
                 if ($yrs -gt 0) { "${yrs}y ${days}d ($powerOnHrs hrs)" } else { "${days}d ($powerOnHrs hrs)" }
             } else { "—" }
 
-            # Wear level (SSD endurance - 0 = new, 100 = end of life)
             $wearStr = if ($null -ne $wearLevel) { "$wearLevel% worn" } else { "—" }
             $wearColor = if ($null -ne $wearLevel) {
                 if ($wearLevel -ge 90) { "#e74c3c" } elseif ($wearLevel -ge 70) { "#e67e22" } else { "#27ae60" }
@@ -259,31 +322,69 @@ function Get-SMARTData {
                 FailurePredicted= $failurePredicted
             }
         }
-    } catch {
-        # Return empty if SMART not accessible
-    }
+    } catch {}
     
     return $smartResults
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SECTION 1C — BATTERY HEALTH (Laptops only)
+# SECTION 1C — BATTERY HEALTH
+# $isLaptop param: if $false → skip all checks, return N/A sentinel object
+# Detection is driven by Get-DeviceType (3-layer), not just WMI battery presence
 # ─────────────────────────────────────────────────────────────────────────────
-function Get-BatteryHealth {
+function Get-BatteryHealth([bool]$isLaptop, [string]$detectionMethod) {
+
+    # ── DESKTOP: return a single sentinel N/A object — no battery checks run ──
+    if (-not $isLaptop) {
+        return @([PSCustomObject]@{
+            IsNA            = $true          # sentinel flag for HTML renderer
+            Name            = "N/A"
+            Chemistry       = "N/A"
+            MfgDate         = "N/A"
+            StatusText      = "N/A"
+            ChargePct       = $null
+            RuntimeStr      = "N/A"
+            DesignCapMAh    = $null
+            FullCapMAh      = $null
+            CycleCount      = $null
+            HealthPct       = $null
+            HealthRating    = "Not Applicable — Desktop Device"
+            HealthColor     = "#95a5a6"
+            DetectionMethod = $detectionMethod
+        })
+    }
+
+    # ── LAPTOP: full battery health collection ──
     $batteryInfo = @()
     
     try {
-        # Check if device has a battery
         $batteries = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue
+
+        # Laptop confirmed but WMI finds no battery (dead/replaced/docked)
         if (-not $batteries -or $batteries.Count -eq 0) {
-            return @()  # Desktop — no battery
+            return @([PSCustomObject]@{
+                IsNA            = $false
+                Name            = "Battery Not Detected"
+                Chemistry       = "Unknown"
+                MfgDate         = "Unknown"
+                StatusText      = "Not Detected by WMI"
+                ChargePct       = $null
+                RuntimeStr      = "—"
+                DesignCapMAh    = $null
+                FullCapMAh      = $null
+                CycleCount      = $null
+                HealthPct       = $null
+                HealthRating    = "Unknown — Run 'powercfg /batteryreport' manually"
+                HealthColor     = "#e67e22"
+                DetectionMethod = $detectionMethod
+            })
         }
         
         foreach ($bat in $batteries) {
             $name         = $bat.Name -replace '\s+', ' '
             $statusCode   = $bat.BatteryStatus
             $estimatedPct = $bat.EstimatedChargeRemaining
-            $runtime      = $bat.EstimatedRunTime  # minutes
+            $runtime      = $bat.EstimatedRunTime
 
             $statusText = switch ($statusCode) {
                 1  { "Discharging" }
@@ -300,7 +401,6 @@ function Get-BatteryHealth {
                 default { "Unknown" }
             }
 
-            # Get detailed battery data via powercfg battery report (most accurate)
             $designCap  = $null
             $fullCap    = $null
             $cycleCnt   = $null
@@ -309,15 +409,12 @@ function Get-BatteryHealth {
             $mfgDate    = "—"
 
             try {
-                # Run powercfg battery report
                 $rptPath = "$env:TEMP\battery_report_$PID.xml"
                 $null = & powercfg.exe /batteryreport /xml /output $rptPath 2>$null
                 Start-Sleep -Milliseconds 1500
                 
                 if (Test-Path $rptPath) {
                     [xml]$xml = Get-Content $rptPath -ErrorAction SilentlyContinue
-                    
-                    # Extract from XML
                     $batNode = $xml.BatteryReport.Batteries.Battery | Select-Object -First 1
                     if ($batNode) {
                         if ($batNode.DesignCapacity)      { $designCap  = [int]$batNode.DesignCapacity }
@@ -326,12 +423,10 @@ function Get-BatteryHealth {
                         if ($batNode.Chemistry)           { $chemistry  = $batNode.Chemistry }
                         if ($batNode.ManufactureDate)     { $mfgDate    = $batNode.ManufactureDate }
                     }
-                    
                     Remove-Item $rptPath -Force -ErrorAction SilentlyContinue
                 }
             } catch {}
 
-            # Fallback to WMI for capacity
             if ($null -eq $designCap -or $null -eq $fullCap) {
                 try {
                     $batStatic = Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -345,12 +440,10 @@ function Get-BatteryHealth {
                 } catch {}
             }
 
-            # Calculate health %
             if ($designCap -and $fullCap -and $designCap -gt 0) {
                 $healthPct = [math]::Round(($fullCap / $designCap) * 100, 1)
             }
 
-            # Health rating
             $healthRating = if ($null -ne $healthPct) {
                 if ($healthPct -ge 80)     { "Good" }
                 elseif ($healthPct -ge 60) { "Fair — Replace within 6-12 months" }
@@ -364,24 +457,25 @@ function Get-BatteryHealth {
                 else { "#e74c3c" }
             } else { "#7f8c8d" }
 
-            # Runtime string
             $runtimeStr = if ($runtime -and $runtime -lt 65535) {
                 "$([math]::Floor($runtime/60))h $($runtime % 60)m estimated remaining"
             } else { "—" }
 
             $batteryInfo += [PSCustomObject]@{
-                Name          = $name
-                Chemistry     = $chemistry
-                MfgDate       = $mfgDate
-                StatusText    = $statusText
-                ChargePct     = $estimatedPct
-                RuntimeStr    = $runtimeStr
-                DesignCapMAh  = $designCap
-                FullCapMAh    = $fullCap
-                CycleCount    = $cycleCnt
-                HealthPct     = $healthPct
-                HealthRating  = $healthRating
-                HealthColor   = $healthColor
+                IsNA            = $false
+                Name            = $name
+                Chemistry       = $chemistry
+                MfgDate         = $mfgDate
+                StatusText      = $statusText
+                ChargePct       = $estimatedPct
+                RuntimeStr      = $runtimeStr
+                DesignCapMAh    = $designCap
+                FullCapMAh      = $fullCap
+                CycleCount      = $cycleCnt
+                HealthPct       = $healthPct
+                HealthRating    = $healthRating
+                HealthColor     = $healthColor
+                DetectionMethod = $detectionMethod
             }
         }
     } catch {}
@@ -398,7 +492,6 @@ function Get-PerfSnapshot {
         Write-Host "    Sampling every 3 seconds (200 samples). Please keep workload active." -ForegroundColor DarkCyan
     }
 
-    # ── Core perfmon counters ─────────────────────────────────────────────────
     $counters = @(
         '\Processor(_Total)\% Processor Time',
         '\Processor(_Total)\% Privileged Time',
@@ -423,12 +516,10 @@ function Get-PerfSnapshot {
         '\Network Interface(*)\Bytes Sent/sec'
     )
 
-    # 600 samples × 3 seconds = 1800 seconds = 30 minutes
     $SampleInterval = 3
     $MaxSamples     = 200
     $samples = Get-Counter -Counter $counters -SampleInterval $SampleInterval -MaxSamples $MaxSamples -ErrorAction SilentlyContinue
 
-    # Buckets
     $cpuSamples      = @(); $cpuPriv    = @(); $cpuUser   = @(); $cpuIntr   = @()
     $ramSamples      = @(); $pageSec    = @(); $pageFault = @(); $commitPct = @()
     $diskQSamples    = @(); $diskPctT   = @(); $diskRSamples = @(); $diskWSamples = @()
@@ -493,8 +584,8 @@ function Get-PerfSnapshot {
 
     $avgDiskR    = [math]::Round($_avgDiskR / 1MB, 2)
     $avgDiskW    = [math]::Round($_avgDiskW / 1MB, 2)
-    $avgLatR     = [math]::Round($_avgLatR * 1000, 2)   # ms
-    $avgLatW     = [math]::Round($_avgLatW * 1000, 2)   # ms
+    $avgLatR     = [math]::Round($_avgLatR * 1000, 2)
+    $avgLatW     = [math]::Round($_avgLatW * 1000, 2)
     $avgPage     = [math]::Round($_avgPage, 0)
     $avgPageF    = [math]::Round($_avgPageF, 0)
     $avgCommPct  = [math]::Round($_avgCommPct, 1)
@@ -506,23 +597,19 @@ function Get-PerfSnapshot {
     $avgRAMGB    = [math]::Round($avgRAMMB / 1024, 2)
     $minRAMGB    = [math]::Round($minRAMMB / 1024, 2)
 
-    # ── Resource Monitor data (resmon equivalent via WMI) ────────────────────
     if (-not $Silent) { Write-Host "    [*] Collecting Resource Monitor data..." -ForegroundColor DarkCyan }
 
-    # Top CPU-consuming processes (resmon CPU tab)
     $topCPU = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue |
               Where-Object { $_.Name -notmatch '^_Total$|^Idle$' } |
               Sort-Object PercentProcessorTime -Descending |
               Select-Object -First 10 Name, PercentProcessorTime, WorkingSetPrivate, IDProcess
 
-    # Top RAM-consuming processes (resmon Memory tab)
     $topRAM = Get-Process -ErrorAction SilentlyContinue |
               Sort-Object WorkingSet -Descending |
               Select-Object -First 10 Name, Id,
                 @{N='RAM_MB';E={[math]::Round($_.WorkingSet/1MB,1)}},
                 @{N='Private_MB';E={[math]::Round($_.PrivateMemorySize64/1MB,1)}}
 
-    # Disk I/O per process (resmon Disk tab)
     $topDisk = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -ErrorAction SilentlyContinue |
                Where-Object { $_.Name -notmatch '^_Total$|^Idle$' } |
                Sort-Object IOReadBytesPerSec -Descending |
@@ -530,7 +617,6 @@ function Get-PerfSnapshot {
                 @{N='ReadKBs';E={[math]::Round($_.IOReadBytesPerSec/1KB,1)}},
                 @{N='WriteKBs';E={[math]::Round($_.IOWriteBytesPerSec/1KB,1)}}
 
-    # Network per process (resmon Network tab) — uses NetTCPConnection as proxy
     $netConns = Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue |
                 Group-Object OwningProcess |
                 Select-Object -First 10 @{N='PID';E={$_.Name}},
@@ -539,14 +625,12 @@ function Get-PerfSnapshot {
                         try { (Get-Process -Id $_.Name -ErrorAction SilentlyContinue).Name } catch { 'Unknown' }
                     }}
 
-    # Status flags
     $cpuStatus  = if ($avgCPU -ge $T_CPU_Crit)    { "CRITICAL" } elseif ($avgCPU -ge $T_CPU_Warn)      { "WARNING" } else { "OK" }
     $ramStatus  = if ($avgRAMGB -le $T_RAM_Crit_GB){ "CRITICAL" } elseif ($avgRAMGB -le $T_RAM_Warn_GB) { "WARNING" } else { "OK" }
     $diskStatus = if ($avgDiskQ -ge $T_DiskQ_Crit) { "CRITICAL" } elseif ($avgDiskQ -ge $T_DiskQ_Warn)  { "WARNING" } else { "OK" }
     $pageStatus = if ($avgPage  -ge $T_PageFault)  { "WARNING"  } else { "OK" }
 
     return [PSCustomObject]@{
-        # Core averages
         AvgCPUPct       = $avgCPU
         MaxCPUPct       = $maxCPU
         P85CPUPct       = $p85CPU
@@ -569,12 +653,10 @@ function Get-PerfSnapshot {
         SysProcQueueLen = $avgSysQ
         SampleCount     = $MaxSamples
         SampleDuration  = "10 minutes"
-        # Status flags
         CPUStatus       = $cpuStatus
         RAMStatus       = $ramStatus
         DiskStatus      = $diskStatus
         PageStatus      = $pageStatus
-        # Resmon data
         TopCPUProcs     = $topCPU
         TopRAMProcs     = $topRAM
         TopDiskProcs    = $topDisk
@@ -602,7 +684,6 @@ function Get-WorkloadProcesses($appThresholds) {
         @{ Name="FACT ERP";          Process="FACTERPNG";     Alt="FACT" }
     )
 
-    # Build a WMI CPU% map per process name (snapshot, two samples 1s apart)
     $wmiProcs1 = Get-CimInstance Win32_PerfRawData_PerfProc_Process -ErrorAction SilentlyContinue |
                  Select-Object Name, PercentProcessorTime, Timestamp_Sys100NS
     Start-Sleep -Milliseconds 1000
@@ -630,15 +711,12 @@ function Get-WorkloadProcesses($appThresholds) {
         if ($procs) {
             $totalRAM = [math]::Round(($procs | Measure-Object WorkingSet -Sum).Sum / 1MB, 0)
             $count    = $procs.Count
-
-            # CPU % from WMI map — sum all matching process name variants
             $procKeyBase = $t.Process.ToLower()
             $cpuPct = [math]::Round(($cpuPctMap.GetEnumerator() |
                 Where-Object { $_.Key -match "^$([regex]::Escape($procKeyBase))" } |
                 Measure-Object Value -Sum).Sum, 1)
             if ($cpuPct -lt 0) { $cpuPct = 0 }
 
-            # Outlook version detail
             $statusLabel = "Running"
             if ($t.Name -eq "Outlook (Classic)") {
                 $exePath = ($procs | Select-Object -First 1).Path
@@ -647,26 +725,20 @@ function Get-WorkloadProcesses($appThresholds) {
                 } else { "Unknown" }
                 $statusLabel = "Running — v$version"
             }
-            if ($t.Name -eq "Outlook (New)") {
-                $statusLabel = "Running — New Outlook"
-            }
+            if ($t.Name -eq "Outlook (New)") { $statusLabel = "Running — New Outlook" }
             if ($t.Name -eq "Adobe Acrobat") {
                 $exePath = ($procs | Select-Object -First 1).Path
                 $version = if ($exePath -and (Test-Path $exePath)) {
                     (Get-Item $exePath -ErrorAction SilentlyContinue).VersionInfo.ProductVersion
                 } else { "Unknown" }
-                # Distinguish Reader vs Pro
                 $prodName = if ($exePath -and (Test-Path $exePath)) {
                     (Get-Item $exePath -ErrorAction SilentlyContinue).VersionInfo.ProductName
                 } else { "Acrobat" }
                 $edition = if ($prodName -match "Reader") { "Reader" } else { "Pro" }
                 $statusLabel = "Running — $edition v$version"
             }
-            if ($t.Name -eq "FACT ERP") {
-                $statusLabel = "Running — FACT ERP"
-            }
+            if ($t.Name -eq "FACT ERP") { $statusLabel = "Running — FACT ERP" }
 
-            # Threshold lookup
             $thr       = if ($appThresholds -and $appThresholds.ContainsKey($t.Name)) { $appThresholds[$t.Name] } else { $null }
             $cpuThr    = if ($thr) { $thr.CPU_Pct } else { $null }
             $ramThr    = if ($thr) { $thr.RAM_MB  } else { $null }
@@ -704,12 +776,9 @@ function Get-WorkloadProcesses($appThresholds) {
         }
     }
 
-    # Edge tab count estimate
-    $edgeProcs = Get-Process -Name "msedge" -ErrorAction SilentlyContinue
+    $edgeProcs    = Get-Process -Name "msedge" -ErrorAction SilentlyContinue
     $edgeTabCount = if ($edgeProcs) { ($edgeProcs | Where-Object { $_.MainWindowTitle -ne "" }).Count } else { 0 }
-
-    # Chrome tab count estimate
-    $chromeProcs = Get-Process -Name "chrome" -ErrorAction SilentlyContinue
+    $chromeProcs    = Get-Process -Name "chrome" -ErrorAction SilentlyContinue
     $chromeTabCount = if ($chromeProcs) { ($chromeProcs | Where-Object { $_.MainWindowTitle -ne "" }).Count } else { 0 }
 
     return @{ Processes = $results; EdgeTabs = $edgeTabCount; ChromeTabs = $chromeTabCount; LaunchLog = @() }
@@ -723,13 +792,7 @@ function Get-WeeklyCrashReport {
 
     $events = @()
 
-    # System crashes / unexpected shutdowns
-    $critSystem = Get-WinEvent -FilterHashtable @{
-        LogName   = 'System'
-        Level     = 1,2   # Critical + Error
-        StartTime = $WeekAgo
-    } -ErrorAction SilentlyContinue
-
+    $critSystem = Get-WinEvent -FilterHashtable @{ LogName='System'; Level=1,2; StartTime=$WeekAgo } -ErrorAction SilentlyContinue
     foreach ($e in $critSystem) {
         $events += [PSCustomObject]@{
             Time     = $e.TimeCreated
@@ -740,13 +803,7 @@ function Get-WeeklyCrashReport {
         }
     }
 
-    # Application crashes
-    $appCrash = Get-WinEvent -FilterHashtable @{
-        LogName   = 'Application'
-        Level     = 1,2
-        StartTime = $WeekAgo
-    } -ErrorAction SilentlyContinue
-
+    $appCrash = Get-WinEvent -FilterHashtable @{ LogName='Application'; Level=1,2; StartTime=$WeekAgo } -ErrorAction SilentlyContinue
     foreach ($e in $appCrash) {
         $events += [PSCustomObject]@{
             Time     = $e.TimeCreated
@@ -757,13 +814,7 @@ function Get-WeeklyCrashReport {
         }
     }
 
-    # Low memory warnings (Event ID 2004)
-    $memWarn = Get-WinEvent -FilterHashtable @{
-        LogName   = 'System'
-        Id        = 2004
-        StartTime = $WeekAgo
-    } -ErrorAction SilentlyContinue
-
+    $memWarn = Get-WinEvent -FilterHashtable @{ LogName='System'; Id=2004; StartTime=$WeekAgo } -ErrorAction SilentlyContinue
     foreach ($e in $memWarn) {
         $events += [PSCustomObject]@{
             Time     = $e.TimeCreated
@@ -774,14 +825,7 @@ function Get-WeeklyCrashReport {
         }
     }
 
-    # Kernel power / unexpected shutdown (Event ID 41)
-    $kernelPower = Get-WinEvent -FilterHashtable @{
-        LogName   = 'System'
-        ProviderName = 'Microsoft-Windows-Kernel-Power'
-        Id        = 41
-        StartTime = $WeekAgo
-    } -ErrorAction SilentlyContinue
-
+    $kernelPower = Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; StartTime=$WeekAgo } -ErrorAction SilentlyContinue
     foreach ($e in $kernelPower) {
         $events += [PSCustomObject]@{
             Time     = $e.TimeCreated
@@ -792,13 +836,7 @@ function Get-WeeklyCrashReport {
         }
     }
 
-    # BSOD / bugcheck (Event ID 1001)
-    $bsod = Get-WinEvent -FilterHashtable @{
-        LogName   = 'System'
-        Id        = 1001
-        StartTime = $WeekAgo
-    } -ErrorAction SilentlyContinue
-
+    $bsod = Get-WinEvent -FilterHashtable @{ LogName='System'; Id=1001; StartTime=$WeekAgo } -ErrorAction SilentlyContinue
     foreach ($e in $bsod) {
         $events += [PSCustomObject]@{
             Time     = $e.TimeCreated
@@ -809,13 +847,7 @@ function Get-WeeklyCrashReport {
         }
     }
 
-    # Disk errors (Event ID 7, 11, 15)
-    $diskErr = Get-WinEvent -FilterHashtable @{
-        LogName   = 'System'
-        ProviderName = 'disk'
-        StartTime = $WeekAgo
-    } -ErrorAction SilentlyContinue
-
+    $diskErr = Get-WinEvent -FilterHashtable @{ LogName='System'; ProviderName='disk'; StartTime=$WeekAgo } -ErrorAction SilentlyContinue
     foreach ($e in $diskErr) {
         $events += [PSCustomObject]@{
             Time     = $e.TimeCreated
@@ -826,13 +858,7 @@ function Get-WeeklyCrashReport {
         }
     }
 
-    # Out of memory app kills (Event ID 1000 Application Hang)
-    $appHang = Get-WinEvent -FilterHashtable @{
-        LogName   = 'Application'
-        Id        = 1002
-        StartTime = $WeekAgo
-    } -ErrorAction SilentlyContinue
-
+    $appHang = Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=1002; StartTime=$WeekAgo } -ErrorAction SilentlyContinue
     foreach ($e in $appHang) {
         $events += [PSCustomObject]@{
             Time     = $e.TimeCreated
@@ -844,17 +870,15 @@ function Get-WeeklyCrashReport {
     }
 
     $sorted = $events | Sort-Object Time -Descending
-
-    # Summary counts
     $summary = [PSCustomObject]@{
-        TotalEvents        = $sorted.Count
-        BSODs              = ($sorted | Where-Object { $_.EventID -eq 1001 }).Count
-        UnexpectedShutdowns= ($sorted | Where-Object { $_.EventID -eq 41 }).Count
-        LowMemoryWarnings  = ($sorted | Where-Object { $_.EventID -eq 2004 }).Count
-        AppHangs           = ($sorted | Where-Object { $_.EventID -eq 1002 }).Count
-        DiskErrors         = ($sorted | Where-Object { $_.Category -eq "DISK ERROR" }).Count
-        AppCrashes         = ($sorted | Where-Object { $_.Category -eq "Application Error" }).Count
-        SystemErrors       = ($sorted | Where-Object { $_.Category -eq "System Error/Critical" }).Count
+        TotalEvents         = $sorted.Count
+        BSODs               = ($sorted | Where-Object { $_.EventID -eq 1001 }).Count
+        UnexpectedShutdowns = ($sorted | Where-Object { $_.EventID -eq 41 }).Count
+        LowMemoryWarnings   = ($sorted | Where-Object { $_.EventID -eq 2004 }).Count
+        AppHangs            = ($sorted | Where-Object { $_.EventID -eq 1002 }).Count
+        DiskErrors          = ($sorted | Where-Object { $_.Category -eq "DISK ERROR" }).Count
+        AppCrashes          = ($sorted | Where-Object { $_.Category -eq "Application Error" }).Count
+        SystemErrors        = ($sorted | Where-Object { $_.Category -eq "System Error/Critical" }).Count
     }
 
     return @{ Events = $sorted; Summary = $summary }
@@ -863,34 +887,27 @@ function Get-WeeklyCrashReport {
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 5 — OVERALL HEALTH VERDICT + 2-YEAR FITNESS ASSESSMENT
 # ─────────────────────────────────────────────────────────────────────────────
-function Get-HealthVerdict($perf, $crash, $sysInfo) {
+function Get-HealthVerdict($perf, $crash, $sysInfo, $batteryData) {
     $issues       = @()
     $ramIssues    = @()
     $crashIssues  = @()
     $perfIssues   = @()
-    $fitnessScore = 100   # start at 100, deduct per problem
+    $fitnessScore = 100
 
-    # ── Performance issues (HARDWARE) ──
     if ($perf.CPUStatus  -eq "CRITICAL") { $perfIssues  += "CPU critically overloaded ($($perf.AvgCPUPct)%)";         $fitnessScore -= 20 }
     if ($perf.CPUStatus  -eq "WARNING")  { $perfIssues  += "CPU under high load ($($perf.AvgCPUPct)%)";               $fitnessScore -= 10 }
     if ($perf.DiskStatus -eq "CRITICAL") { $perfIssues  += "Disk queue critically high ($($perf.AvgDiskQueue))";      $fitnessScore -= 20 }
     if ($perf.DiskStatus -eq "WARNING")  { $perfIssues  += "Disk queue elevated ($($perf.AvgDiskQueue))";             $fitnessScore -= 10 }
 
-    # ── RAM issues (HARDWARE) ──
     if ($perf.RAMStatus  -eq "CRITICAL") { $ramIssues   += "Available RAM critically low ($($perf.AvgRAMAvailGB) GB free during workload)"; $fitnessScore -= 25 }
     if ($perf.RAMStatus  -eq "WARNING")  { $ramIssues   += "Available RAM low ($($perf.AvgRAMAvailGB) GB free during workload)";            $fitnessScore -= 15 }
     if ($sysInfo.RAMTotal -lt 8)         { $ramIssues   += "Only $($sysInfo.RAMTotal) GB total RAM — critically insufficient for workload";  $fitnessScore -= 40 }
     elseif ($sysInfo.RAMTotal -lt 14.5)  { $ramIssues   += "$($sysInfo.RAMTotal) GB total RAM — below 16 GB minimum (physical ~15 GB device shows as $($sysInfo.RAMTotal) GB usable)"; $fitnessScore -= 15 }
 
-    # ── Disk errors (HARDWARE) ──
-    # Only disk errors count toward fitness; app crashes, hangs, low memory warnings are software issues, not hardware
-    # Disk errors — storage is REPLACEABLE, cap penalty so it doesn't kill a good device
-    # A failing disk needs urgent replacement but the device itself may still be viable
     if ($crash.Summary.DiskErrors -ge 10)    { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in 30 days — STORAGE FAILURE: Replace drive immediately"; $fitnessScore -= 20 }
     elseif ($crash.Summary.DiskErrors -ge 5) { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in 30 days — Replace drive soon"; $fitnessScore -= 15 }
     elseif ($crash.Summary.DiskErrors -gt 0) { $crashIssues += "$($crash.Summary.DiskErrors) disk error(s) in 30 days — Monitor storage health"; $fitnessScore -= 10 }
     
-    # ── Detect storage type for precise recommendations ──
     $storageType = "Unknown"
     $diskModel = ""
     try {
@@ -898,11 +915,7 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
         if ($diskInfo) {
             $diskModel = $diskInfo.Model -replace '\s+', ' '
             if ($diskModel -match "NVMe|M\.2|PCIe") {
-                if ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -lt 0.5) {
-                    $storageType = "NVMe"
-                } else {
-                    $storageType = "PCIe"
-                }
+                $storageType = if ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -lt 0.5) { "NVMe" } else { "PCIe" }
             } elseif ($diskModel -match "SSD|Solid State|Kingston|Samsung 870|Intel 660p") {
                 $storageType = "SATA SSD"
             } elseif ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -gt 5) {
@@ -911,70 +924,45 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
                 $storageType = "SSD"
             }
         } else {
-            # Fallback: use latency to guess
-            if ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -gt 10) {
-                $storageType = "HDD"
-            } elseif ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -lt 1) {
-                $storageType = "NVMe"
-            } else {
-                $storageType = "SATA SSD"
-            }
+            if ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -gt 10) { $storageType = "HDD" }
+            elseif ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -lt 1) { $storageType = "NVMe" }
+            else { $storageType = "SATA SSD" }
         }
-    } catch {
-        $storageType = "Unknown"
-    }
-    
-    # === IGNORED (Software issues, NOT hardware) ===
-    # - BSODs/system crashes (OS management)
-    # - Low memory warnings (RAM management)
-    # - App hangs (application performance)
-    # - App crashes (application stability)
-    # - Power outages (infrastructure, not device)
+    } catch { $storageType = "Unknown" }
 
     $fitnessScore = [Math]::Max(0, $fitnessScore)
     $issues = $perfIssues + $ramIssues + $crashIssues
 
-    # ── 2-Year fitness rating ──
     $twoYearRating = if ($fitnessScore -ge 85) {
-        @{ Label="✅ GOOD FOR 2 YEARS";      Color="#27ae60"; Detail="Device performs well under current workload. No major upgrades needed for the next 2 years." }
+        @{ Label="✅ GOOD FOR 2 YEARS";  Color="#27ae60"; Detail="Device performs well under current workload. No major upgrades needed for the next 2 years." }
     } elseif ($fitnessScore -ge 65) {
-        @{ Label="⚠️ REVIEW NEEDED";         Color="#e67e22"; Detail="Device can handle current workload but shows strain. RAM upgrade or SSD replacement recommended within 12 months to remain viable for 2 years." }
+        @{ Label="⚠️ REVIEW NEEDED";     Color="#e67e22"; Detail="Device can handle current workload but shows strain. RAM upgrade or SSD replacement recommended within 12 months to remain viable for 2 years." }
     } elseif ($fitnessScore -ge 40) {
-        @{ Label="🔴 UPGRADE SOON";          Color="#e67e22"; Detail="Device is struggling under current workload. Upgrade RAM and/or storage within 6 months. Not recommended for 2-year planning without intervention." }
+        @{ Label="🔴 UPGRADE SOON";      Color="#e67e22"; Detail="Device is struggling under current workload. Upgrade RAM and/or storage within 6 months. Not recommended for 2-year planning without intervention." }
     } else {
-        @{ Label="❌ END OF LIFE";           Color="#e74c3c"; Detail="Device cannot sustain current workload reliably. Critically low resources — prioritise for replacement or major upgrade." }
+        @{ Label="❌ END OF LIFE";       Color="#e74c3c"; Detail="Device cannot sustain current workload reliably. Critically low resources — prioritise for replacement or major upgrade." }
     }
 
-    # ── Top-level verdict — HARDWARE ONLY ──
-    # Software crashes/hangs do NOT affect verdict
-    # Only hardware limitations cause FAIL or NEEDS ATTENTION
     $verdict = if ($fitnessScore -ge 85) { "PASS" }
-               elseif ($fitnessScore -ge 65) { "NEEDS ATTENTION" }  # Hardware is marginal but adequate
-               else { "FAIL" }  # Hardware is inadequate
+               elseif ($fitnessScore -ge 65) { "NEEDS ATTENTION" }
+               else { "FAIL" }
 
-    # ── Hardware upgrade recommendation (PRECISE) ──
     $hwRecs = @()
-    
-    # RAM recommendations
     if ($sysInfo.RAMTotal -lt 14.5)      { $hwRecs += "🧠 RAM: Upgrade to 16 GB — below minimum threshold (current: $($sysInfo.RAMTotal) GB)" }
     elseif ($sysInfo.RAMTotal -lt 8)     { $hwRecs += "🧠 RAM: Critically insufficient — $($sysInfo.RAMTotal) GB detected, 16 GB required" }
     
-    # Storage recommendations — PRECISE based on detected type and issues
     if ($crash.Summary.DiskErrors -gt 0) {
-        # Storage has errors - recommend upgrade with path based on current type
         if ($storageType -eq "HDD") {
             $hwRecs += "💾 STORAGE FAILURE: $($crash.Summary.DiskErrors) disk errors on HDD — Replace with SATA SSD (256GB min) immediately"
             $hwRecs += "💾 UPGRADE PATH: HDD → SATA SSD (current) → NVMe SSD (within 12 months)"
         } elseif ($storageType -eq "SATA SSD") {
             $hwRecs += "💾 STORAGE FAILURE: $($crash.Summary.DiskErrors) disk errors on SATA SSD — Replace with NVMe SSD (256GB min)"
-            $hwRecs += "💾 REASON: NVMe is more reliable and faster than SATA"
         } elseif ($storageType -in @("NVMe", "PCIe")) {
             $hwRecs += "💾 STORAGE FAILURE: $($crash.Summary.DiskErrors) disk errors detected on $storageType — Replace drive immediately"
         } else {
             $hwRecs += "💾 STORAGE FAILURE: $($crash.Summary.DiskErrors) disk errors detected — Storage type: $storageType — Replace immediately"
         }
     } elseif ($perf.DiskStatus -eq "CRITICAL" -or ($perf.DiskLatReadMs -and $perf.DiskLatReadMs -gt 15)) {
-        # Storage performance issues - recommend upgrade path based on type
         if ($storageType -eq "HDD") {
             $hwRecs += "💾 STORAGE SLOW: HDD latency is $($perf.DiskLatReadMs)ms (HDD threshold: >10ms)"
             $hwRecs += "💾 UPGRADE: HDD → SATA SSD (256GB) → NVMe SSD for optimal performance"
@@ -988,8 +976,10 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
         $hwRecs += "⚠️ RAM: Available RAM critically low under load — consider workload optimisation"
     }
 
-    # Battery recommendations (laptops only)
+    # ── Battery recommendations (laptops only — skip N/A sentinel) ──
     foreach ($b in $batteryData) {
+        if ($b.IsNA) { continue }   # desktop sentinel — skip
+        if ($null -eq $b.HealthPct) { continue }
         if ($b.HealthPct -lt 40) {
             $hwRecs += "🔋 BATTERY CRITICAL: $($b.HealthPct)% health — Replace battery immediately"
             $fitnessScore -= 10
@@ -1004,17 +994,17 @@ function Get-HealthVerdict($perf, $crash, $sysInfo) {
     $color = switch ($verdict) { "PASS" { "#27ae60" } "FAIL" { "#e74c3c" } default { "#e67e22" } }
 
     return @{
-        Verdict        = $verdict
-        Color          = $color
-        Issues         = $issues
-        PerfIssues     = $perfIssues
-        RAMIssues      = $ramIssues
-        CrashIssues    = $crashIssues
-        FitnessScore   = $fitnessScore
-        TwoYearRating  = $twoYearRating
+        Verdict           = $verdict
+        Color             = $color
+        Issues            = $issues
+        PerfIssues        = $perfIssues
+        RAMIssues         = $ramIssues
+        CrashIssues       = $crashIssues
+        FitnessScore      = $fitnessScore
+        TwoYearRating     = $twoYearRating
         HWRecommendations = $hwRecs
-        StorageType    = $storageType
-        DiskModel      = $diskModel
+        StorageType       = $storageType
+        DiskModel         = $diskModel
     }
 }
 
@@ -1040,7 +1030,12 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
         return "<tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$label</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$value</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$badge</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>$threshold</td></tr>"
     }
 
-    # Disk rows
+    # ── Device type badge for System Info ──
+    $deviceTypeBadgeColor = if ($sysInfo.IsLaptop) { "#1565c0" } else { "#2e7d32" }
+    $deviceTypeIcon       = if ($sysInfo.IsLaptop) { "💻" }      else { "🖥️" }
+    $deviceTypeBadgeHTML  = "<span style='background:$deviceTypeBadgeColor;color:white;padding:3px 12px;border-radius:12px;font-size:12px;font-weight:bold'>$deviceTypeIcon $($sysInfo.DeviceType)</span> <span style='color:#95a5a6;font-size:11px'>detected via: $($sysInfo.DetectionMethod)</span>"
+
+    # ── Disk rows ──
     $diskRows = ""
     foreach ($d in $sysInfo.Disks) {
         $dColor = if ($d.UsedPct -ge 90) { "#e74c3c" } elseif ($d.UsedPct -ge 75) { "#e67e22" } else { "#27ae60" }
@@ -1056,7 +1051,7 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
             </td></tr>"
     }
 
-    # ── Pre-build SMART rows ──
+    # ── SMART rows ──
     $smartRows = ""
     foreach ($s in $smartData) {
         $tempStr    = if ($s.TempC)         { "$($s.TempC)°C $(if($s.TempC -gt 55){'⚠️ HOT'}elseif($s.TempC -gt 45){'Warm'}else{'OK'})" } else { "—" }
@@ -1081,49 +1076,110 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
         $smartRows = "<tr><td colspan='9' style='padding:12px;color:#7f8c8d;text-align:center'>SMART data not available — requires admin privileges or WMI access</td></tr>"
     }
 
-    # ── Pre-build Battery rows (Laptops only) ──
-    $batteryRows = ""
+    # ─────────────────────────────────────────────────────────────────────────
+    # BATTERY SECTION — 3 rendering paths:
+    #   [A] Desktop:  N/A panel with grey styling + detection explanation
+    #   [B] Laptop, no battery detected: warning panel (WMI miss)
+    #   [C] Laptop, battery found: full detail table
+    # ─────────────────────────────────────────────────────────────────────────
     $batterySection = ""
-    foreach ($b in $batteryData) {
-        $hpct    = if ($b.HealthPct)       { "$($b.HealthPct)%" } else { "—" }
-        $des     = if ($b.DesignCapMAh)    { "$($b.DesignCapMAh) mWh" } else { "—" }
-        $ful     = if ($b.FullCapMAh)      { "$($b.FullCapMAh) mWh" } else { "—" }
-        $cyc     = if ($b.CycleCount)      { $b.CycleCount } else { "—" }
-        $chg     = if ($b.ChargePct)       { "$($b.ChargePct)%" } else { "—" }
-        $barW    = if ($b.HealthPct)       { [math]::Min($b.HealthPct, 100) } else { 0 }
-        $batteryRows += "<tr>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'><b>$($b.Name)</b><br><span style='color:#7f8c8d;font-size:11px'>Chemistry: $($b.Chemistry) &nbsp;·&nbsp; Manufactured: $($b.MfgDate)</span></td>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'><span style='color:$($b.HealthColor);font-weight:bold'>$($b.StatusText)</span></td>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$chg</td>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>
-                <div style='display:flex;align-items:center;gap:8px'>
-                    <div style='background:#ecf0f1;border-radius:6px;height:14px;width:100px'>
-                        <div style='background:$($b.HealthColor);width:$($barW)%;height:100%;border-radius:6px'></div>
-                    </div>
-                    <span style='color:$($b.HealthColor);font-weight:bold'>$hpct</span>
-                </div>
-            </td>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$des</td>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$ful</td>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$cyc</td>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$($b.RuntimeStr)</td>
-            <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1;font-size:12px;color:$($b.HealthColor)'>$($b.HealthRating)</td>
-        </tr>"
-    }
-    if ($batteryData.Count -gt 0) {
+
+    # Check if first entry is the desktop N/A sentinel
+    $isDesktopNA = ($batteryData.Count -gt 0 -and $batteryData[0].IsNA -and $batteryData[0].Name -eq "N/A")
+
+    if ($isDesktopNA) {
+        # ── [A] Desktop: styled N/A panel ──
+        $detMethod = $batteryData[0].DetectionMethod
         $batterySection = @"
-  <!-- BATTERY HEALTH -->
+  <!-- BATTERY HEALTH — DESKTOP N/A -->
   <div class="section">
-    <h2>🔋 Battery Health (Laptop)</h2>
-    <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">Battery wear is normal — &gt;80% health = Good, 60-80% = Replace within 12 months, &lt;60% = Replace soon</p>
+    <h2>🔋 Battery Health</h2>
+    <div style="display:flex;align-items:center;gap:16px;padding:18px 24px;background:#f8f9fa;border-radius:10px;border-left:6px solid #95a5a6">
+      <div style="font-size:40px">🖥️</div>
+      <div>
+        <div style="font-size:16px;font-weight:bold;color:#555;margin-bottom:4px">
+          N/A — Desktop Device
+        </div>
+        <div style="font-size:13px;color:#7f8c8d;margin-bottom:6px">
+          Battery health check is not applicable for desktop computers.
+        </div>
+        <div style="font-size:12px;color:#95a5a6">
+          Detection method: <em>$detMethod</em> &nbsp;|&nbsp;
+          Device name: <strong>$PCName</strong>
+        </div>
+      </div>
+      <div style="margin-left:auto">
+        <span style="background:#95a5a6;color:white;padding:6px 18px;border-radius:20px;font-size:13px;font-weight:bold">NOT APPLICABLE</span>
+      </div>
+    </div>
+  </div>
+"@
+    } else {
+        # ── [B/C] Laptop path — build battery rows ──
+        $batteryRows = ""
+        foreach ($b in $batteryData) {
+            if ($b.IsNA) { continue }
+
+            # Handle "not detected by WMI" case [B]
+            if ($b.Name -eq "Battery Not Detected") {
+                $batteryRows += "<tr><td colspan='9' style='padding:16px;background:#fff8e1;color:#e67e22;text-align:center;font-weight:bold'>
+                    ⚠️ Laptop confirmed but no battery detected by WMI — Battery may be disconnected, replaced, or driver missing.<br>
+                    <span style='font-size:12px;font-weight:normal;color:#7f8c8d'>Run <code>powercfg /batteryreport</code> from an admin command prompt for detailed info.</span>
+                </td></tr>"
+                continue
+            }
+
+            # Full battery row [C]
+            $hpct    = if ($null -ne $b.HealthPct)  { "$($b.HealthPct)%" } else { "—" }
+            $des     = if ($b.DesignCapMAh)          { "$($b.DesignCapMAh) mWh" } else { "—" }
+            $ful     = if ($b.FullCapMAh)            { "$($b.FullCapMAh) mWh" } else { "—" }
+            $cyc     = if ($null -ne $b.CycleCount)  { $b.CycleCount } else { "—" }
+            $chg     = if ($null -ne $b.ChargePct)   { "$($b.ChargePct)%" } else { "—" }
+            $barW    = if ($null -ne $b.HealthPct)   { [math]::Min($b.HealthPct, 100) } else { 0 }
+
+            $batteryRows += "<tr>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>
+                  <b>$($b.Name)</b><br>
+                  <span style='color:#7f8c8d;font-size:11px'>Chemistry: $($b.Chemistry) &nbsp;·&nbsp; Manufactured: $($b.MfgDate)</span>
+                </td>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'><span style='color:$($b.HealthColor);font-weight:bold'>$($b.StatusText)</span></td>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$chg</td>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>
+                    <div style='display:flex;align-items:center;gap:8px'>
+                        <div style='background:#ecf0f1;border-radius:6px;height:14px;width:100px'>
+                            <div style='background:$($b.HealthColor);width:$($barW)%;height:100%;border-radius:6px'></div>
+                        </div>
+                        <span style='color:$($b.HealthColor);font-weight:bold'>$hpct</span>
+                    </div>
+                </td>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$des</td>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$ful</td>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$cyc</td>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1'>$($b.RuntimeStr)</td>
+                <td style='padding:10px 12px;border-bottom:1px solid #ecf0f1;font-size:12px;color:$($b.HealthColor)'>$($b.HealthRating)</td>
+            </tr>"
+        }
+
+        $batterySection = @"
+  <!-- BATTERY HEALTH — LAPTOP -->
+  <div class="section">
+    <h2>🔋 Battery Health <span style='font-size:13px;background:#1565c0;color:white;padding:2px 12px;border-radius:12px;margin-left:8px;vertical-align:middle;font-weight:normal'>💻 LAPTOP</span></h2>
+    <p style="color:#7f8c8d;font-size:13px;margin-top:-8px">
+      Battery wear is normal — &gt;80% health = Good &nbsp;|&nbsp; 60-80% = Replace within 12 months &nbsp;|&nbsp; &lt;60% = Replace soon
+    </p>
     <table>
-      <tr><th>Battery</th><th>Status</th><th>Current Charge</th><th>Health (Wear %)</th><th>Design Capacity</th><th>Full Charge Capacity</th><th>Cycle Count</th><th>Est. Runtime</th><th>Assessment</th></tr>
+      <tr>
+        <th>Battery</th><th>Status</th><th>Current Charge</th>
+        <th>Health (Wear %)</th><th>Design Capacity</th><th>Full Charge Capacity</th>
+        <th>Cycle Count</th><th>Est. Runtime</th><th>Assessment</th>
+      </tr>
       $batteryRows
     </table>
   </div>
 "@
     }
-    # Top CPU rows
+
+    # ── Resource monitor rows ──
     $resmonCPURows = ""
     if ($perf.TopCPUProcs) {
         foreach ($p in $perf.TopCPUProcs) {
@@ -1131,42 +1187,31 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
             $cpuC  = if ($p.PercentProcessorTime -ge 40) { "#e74c3c" } elseif ($p.PercentProcessorTime -ge 15) { "#e67e22" } else { "#27ae60" }
             $resmonCPURows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($p.IDProcess)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$cpuC'>$($p.PercentProcessorTime)%</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$ramMB MB</td></tr>"
         }
-    } else {
-        $resmonCPURows = "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
-    }
+    } else { $resmonCPURows = "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
 
-    # Top RAM rows
     $resmonRAMRows = ""
     if ($perf.TopRAMProcs) {
         foreach ($p in $perf.TopRAMProcs) {
             $rc = if ($p.RAM_MB -ge 500) { "#e74c3c" } elseif ($p.RAM_MB -ge 200) { "#e67e22" } else { "#27ae60" }
             $resmonRAMRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($p.Id)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold;color:$rc'>$($p.RAM_MB) MB</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Private_MB) MB</td></tr>"
         }
-    } else {
-        $resmonRAMRows = "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
-    }
+    } else { $resmonRAMRows = "<tr><td colspan='4' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
 
-    # Top Disk rows
     $resmonDiskRows = ""
     if ($perf.TopDiskProcs) {
         foreach ($p in $perf.TopDiskProcs) {
             $resmonDiskRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Name)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.ReadKBs)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.WriteKBs)</td></tr>"
         }
-    } else {
-        $resmonDiskRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
-    }
+    } else { $resmonDiskRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
 
-    # Network rows
     $resmonNetRows = ""
     if ($perf.NetConnections) {
         foreach ($p in $perf.NetConnections) {
             $resmonNetRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Process)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d'>$($p.PID)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($p.Connections)</td></tr>"
         }
-    } else {
-        $resmonNetRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>"
-    }
+    } else { $resmonNetRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>No data collected</td></tr>" }
 
-    # Process rows — CPU as % with mini bar + threshold columns + grand totals
+    # ── Process / workload rows ──
     $procRows    = ""
     $totalCPUAll = 0
     $totalRAMAll = 0
@@ -1205,11 +1250,10 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
             <td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>$thrBadge</td></tr>"
     }
 
-    # Grand total row
-    $gtCPUCap  = [Math]::Min($totalCPUAll, 100)
-    $gtCPUColor= if ($totalCPUAll -ge 80) { "#e74c3c" } elseif ($totalCPUAll -ge 50) { "#e67e22" } else { "#27ae60" }
-    $gtRAMColor= if ($totalRAMAll -ge ($sysInfo.RAMTotal * 1024 * 0.85)) { "#e74c3c" } elseif ($totalRAMAll -ge ($sysInfo.RAMTotal * 1024 * 0.65)) { "#e67e22" } else { "#27ae60" }
-    $gtRAMPct  = if ($sysInfo.RAMTotal -gt 0) { [math]::Round(($totalRAMAll / ($sysInfo.RAMTotal * 1024)) * 100, 1) } else { 0 }
+    $gtCPUCap   = [Math]::Min($totalCPUAll, 100)
+    $gtCPUColor = if ($totalCPUAll -ge 80) { "#e74c3c" } elseif ($totalCPUAll -ge 50) { "#e67e22" } else { "#27ae60" }
+    $gtRAMColor = if ($totalRAMAll -ge ($sysInfo.RAMTotal * 1024 * 0.85)) { "#e74c3c" } elseif ($totalRAMAll -ge ($sysInfo.RAMTotal * 1024 * 0.65)) { "#e67e22" } else { "#27ae60" }
+    $gtRAMPct   = if ($sysInfo.RAMTotal -gt 0) { [math]::Round(($totalRAMAll / ($sysInfo.RAMTotal * 1024)) * 100, 1) } else { 0 }
     $procRows  += "<tr style='background:#f0f4ff;font-weight:bold'>
         <td style='padding:10px 12px;border-top:2px solid #c5cae9' colspan='3'>📊 GRAND TOTAL — All Monitored Apps</td>
         <td style='padding:10px 12px;border-top:2px solid #c5cae9'>
@@ -1225,29 +1269,25 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
         <td style='padding:10px 12px;border-top:2px solid #c5cae9;color:#7f8c8d;font-size:12px'>$gtRAMPct% of $($sysInfo.RAMTotal) GB</td>
         <td style='padding:10px 12px;border-top:2px solid #c5cae9'></td></tr>"
 
-    # Launch log rows
     $launchRows = ""
     foreach ($l in $workload.LaunchLog) {
         $lColor = if ($l.Success) { "#27ae60" } else { "#e67e22" }
         $lIcon  = if ($l.Action -eq "Already Running") { "✅" } elseif ($l.Success) { "🚀" } else { "⚠️" }
         $launchRows += "<tr><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1'>$($l.App)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;color:$lColor'>$lIcon $($l.Action)</td><td style='padding:6px 12px;border-bottom:1px solid #ecf0f1;font-size:11px;color:#7f8c8d'>$($l.Path)</td></tr>"
     }
-    if (-not $launchRows) {
-        $launchRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>Launch log not available (CrashOnly mode or skipped)</td></tr>"
-    }
+    if (-not $launchRows) { $launchRows = "<tr><td colspan='3' style='padding:10px;color:#7f8c8d'>Launch log not available (CrashOnly mode or skipped)</td></tr>" }
 
-    # Crash rows
     $crashRows = ""
     $maxRows = [Math]::Min(50, $crash.Events.Count)
     for ($i = 0; $i -lt $maxRows; $i++) {
         $e = $crash.Events[$i]
         $catColor = switch -Wildcard ($e.Category) {
-            "*BSOD*"     { "#e74c3c" }
-            "*SHUTDOWN*" { "#e74c3c" }
+            "*BSOD*"       { "#e74c3c" }
+            "*SHUTDOWN*"   { "#e74c3c" }
             "*LOW MEMORY*" { "#e67e22" }
-            "*HANG*"     { "#e67e22" }
-            "*DISK*"     { "#e67e22" }
-            default      { "#7f8c8d" }
+            "*HANG*"       { "#e67e22" }
+            "*DISK*"       { "#e67e22" }
+            default        { "#7f8c8d" }
         }
         $shortMsg = if ($e.Message.Length -gt 120) { $e.Message.Substring(0,120) + "..." } else { $e.Message }
         $crashRows += "<tr>
@@ -1260,7 +1300,6 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
         $crashRows = "<tr><td colspan='4' style='padding:20px;text-align:center;color:#27ae60;font-weight:bold'>✓ No crash or resource-failure events found in the last 30 days</td></tr>"
     }
 
-    # Summary cards
     $summaryCards = @(
         @{ Label="BSODs";               Value=$crash.Summary.BSODs;               Color=if($crash.Summary.BSODs -gt 0){"#e74c3c"}else{"#27ae60"} },
         @{ Label="Unexpected Shutdowns"; Value=$crash.Summary.UnexpectedShutdowns; Color=if($crash.Summary.UnexpectedShutdowns -gt 0){"#e74c3c"}else{"#27ae60"} },
@@ -1277,12 +1316,11 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
         </div>"
     }
 
-    # ── Pre-build verdict issue HTML (avoids complex $() inside here-string) ──
+    # ── Verdict issue HTML ──
     $verdictPerfHTML  = ""
     $verdictRAMHTML   = ""
     $verdictCrashHTML = ""
     $verdictNoneHTML  = ""
-
     if ($verdict.PerfIssues.Count -gt 0) {
         $items = ($verdict.PerfIssues | ForEach-Object { "<li style='margin:2px 0'>$_</li>" }) -join ""
         $verdictPerfHTML = "<p style='margin:6px 0 2px 0;color:white;font-weight:bold;font-size:13px'>⚡ Performance:</p><ul style='margin:2px 0 6px 0;padding-left:20px'>$items</ul>"
@@ -1299,12 +1337,12 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
         $verdictNoneHTML = "<ul style='margin:8px 0 0 0;padding-left:20px'><li style='color:white'>No issues detected</li></ul>"
     }
 
-    # ── Pre-build HW recommendations HTML ──
+    # ── HW recommendations HTML ──
     $hwRecsHTML = ""
     if ($verdict.HWRecommendations.Count -gt 0) {
         $hwItems = ""
         foreach ($rec in $verdict.HWRecommendations) {
-            $icon = if ($rec -match "RAM") { "🧠" } elseif ($rec -match "Storage|SSD|NVMe|HDD") { "💾" } else { "🔧" }
+            $icon = if ($rec -match "RAM") { "🧠" } elseif ($rec -match "Storage|SSD|NVMe|HDD") { "💾" } elseif ($rec -match "BATTERY|Battery") { "🔋" } else { "🔧" }
             $hwItems += "<div style='display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #ecf0f1'><span style='font-size:18px'>$icon</span><span style='font-size:13px;color:#2c3e50;line-height:1.5'>$rec</span></div>"
         }
         $hwRecsHTML = "<div style='background:white;border-radius:12px;padding:20px 28px;margin-bottom:24px;box-shadow:0 2px 8px rgba(0,0,0,0.06);border-left:6px solid #e67e22'><h3 style='margin:0 0 12px 0;font-size:15px;color:#e67e22'>🔧 Hardware Upgrade Recommendations</h3>$hwItems<div style='margin-top:12px;font-size:11px;color:#7f8c8d'>Upgrade priority: RAM first → SATA SSD → NVMe SSD for best cost-performance outcome</div></div>"
@@ -1376,12 +1414,16 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
   <!-- HARDWARE UPGRADE RECOMMENDATIONS -->
   $hwRecsHTML
 
-  <!-- SYSTEM INFO -->
+  <!-- SYSTEM INFO — Device Type field added -->
   <div class="section">
     <h2>🖥️ System Information</h2>
     <div class="grid-2">
       <div>
         <div class="info-item"><div class="info-label">Computer Name</div><div class="info-value">$($sysInfo.PCName)</div></div>
+        <div class="info-item">
+          <div class="info-label">Device Type</div>
+          <div class="info-value">$deviceTypeBadgeHTML</div>
+        </div>
         <div class="info-item"><div class="info-label">Manufacturer / Model</div><div class="info-value">$($sysInfo.Manufacturer) $($sysInfo.Model)</div></div>
         <div class="info-item"><div class="info-label">Operating System</div><div class="info-value">$($sysInfo.OS) (Build $($sysInfo.OSBuild))</div></div>
         <div class="info-item"><div class="info-label">Last Boot</div><div class="info-value">$($sysInfo.LastBoot) &nbsp; <span style='color:#7f8c8d;font-weight:normal'>(Uptime: $($sysInfo.Uptime))</span></div></div>
@@ -1421,18 +1463,18 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
     <h2>📊 Live Performance Snapshot — 10-Minute Average (200 samples @ 3s)</h2>
     <table>
       <tr><th>Metric</th><th>Average</th><th>Peak / Extra</th><th>Status</th><th>Threshold</th></tr>
-      $(MetricRow "CPU Usage (Avg)" "$($perf.AvgCPUPct)%" $perf.CPUStatus "Warn ≥ $T_CPU_Warn% / Critical ≥ $T_CPU_Crit%")
+      $(MetricRow "CPU Usage (Avg)" "$($perf.AvgCPUPct)%" $perf.CPUStatus "Warn >= $T_CPU_Warn% / Critical >= $T_CPU_Crit%")
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>CPU Usage (Peak / 85th Pct)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.MaxCPUPct)% / $($perf.P85CPUPct)%</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>85th pct = sustained load indicator</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
-      $(MetricRow "Available RAM" "$($perf.AvgRAMAvailGB) GB" $perf.RAMStatus "Warn ≤ $T_RAM_Warn_GB GB / Critical ≤ $T_RAM_Crit_GB GB")
+      $(MetricRow "Available RAM" "$($perf.AvgRAMAvailGB) GB" $perf.RAMStatus "Warn <= $T_RAM_Warn_GB GB / Critical <= $T_RAM_Crit_GB GB")
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>RAM — Minimum Available</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.MinRAMAvailGB) GB</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>Lowest point during 30-min window</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Memory Commit %</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.AvgCommitPct)%</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;90% = paging pressure</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
-      $(MetricRow "Disk Queue Length (Avg)" $perf.AvgDiskQueue $perf.DiskStatus "Warn ≥ $T_DiskQ_Warn / Critical ≥ $T_DiskQ_Crit")
+      $(MetricRow "Disk Queue Length (Avg)" $perf.AvgDiskQueue $perf.DiskStatus "Warn >= $T_DiskQ_Warn / Critical >= $T_DiskQ_Crit")
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Disk Queue (Peak)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.MaxDiskQueue)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>Worst-case disk contention</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Disk % Busy Time</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.AvgDiskPct)%</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;80% = storage bottleneck</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Disk Read / Write</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.DiskReadMBs) MB/s &nbsp;/&nbsp; $($perf.DiskWriteMBs) MB/s</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>Informational</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Disk Latency Read / Write</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.DiskLatReadMs) ms &nbsp;/&nbsp; $($perf.DiskLatWriteMs) ms</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;20ms = HDD; &lt;1ms = NVMe</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
-      $(MetricRow "Page Faults/sec" $perf.AvgPageFaultSec $perf.PageStatus "Warn ≥ $T_PageFault")
-      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Network (Total / Rx / Tx)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.NetTotalMBs) MB/s</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>↓ $($perf.NetRxMBs) MB/s &nbsp; ↑ $($perf.NetTxMBs) MB/s</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
+      $(MetricRow "Page Faults/sec" $perf.AvgPageFaultSec $perf.PageStatus "Warn >= $T_PageFault")
+      <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Network (Total / Rx / Tx)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.NetTotalMBs) MB/s</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>Down $($perf.NetRxMBs) MB/s &nbsp; Up $($perf.NetTxMBs) MB/s</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Context Switches/sec</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.CtxSwitchesSec)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;20000 = CPU scheduling pressure</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
       <tr><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'>Processor Queue Length</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;font-weight:bold'>$($perf.SysProcQueueLen)</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1;color:#7f8c8d;font-size:12px'>&gt;2 per core = CPU bottleneck</td><td style='padding:8px 12px;border-bottom:1px solid #ecf0f1'></td></tr>
     </table>
@@ -1441,25 +1483,21 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
   <!-- RESOURCE MONITOR DATA -->
   <div class="section">
     <h2>🔍 Resource Monitor Detail (resmon equivalent)</h2>
-
     <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">⚡ Top CPU Consuming Processes</h3>
     <table style="margin-bottom:20px">
       <tr><th>Process</th><th>PID</th><th>CPU %</th><th>Private RAM (MB)</th></tr>
       $resmonCPURows
     </table>
-
     <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">🧠 Top RAM Consuming Processes</h3>
     <table style="margin-bottom:20px">
       <tr><th>Process</th><th>PID</th><th>Working Set (MB)</th><th>Private (MB)</th></tr>
       $resmonRAMRows
     </table>
-
     <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">💾 Top Disk I/O Processes</h3>
     <table style="margin-bottom:20px">
       <tr><th>Process</th><th>Read (KB/s)</th><th>Write (KB/s)</th></tr>
       $resmonDiskRows
     </table>
-
     <h3 style="font-size:14px;margin:0 0 10px 0;color:#1a237e">🌐 Network Connections by Process</h3>
     <table>
       <tr><th>Process</th><th>PID</th><th>Active TCP Connections</th></tr>
@@ -1488,7 +1526,7 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
     </table>
   </div>
 
-  <!-- WEEKLY CRASH SUMMARY CARDS -->
+  <!-- MONTHLY CRASH SUMMARY -->
   <div class="section">
     <h2>🚨 Monthly Crash &amp; Resource Failure Summary (Last 30 Days)</h2>
     <div class="cards">$cardHTML</div>
@@ -1513,12 +1551,8 @@ function New-HTMLReport($sysInfo, $perf, $workload, $crash, $verdict, $smartData
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
-# SECTION 0 — WORKLOAD LAUNCHER & PRE-TEST APP CHECK
-# Discovers app paths dynamically via registry, shell, and file system scan
+# SECTION 0B — WORKLOAD LAUNCHER & PRE-TEST APP CHECK
 # ─────────────────────────────────────────────────────────────────────────────
-
-# Apps that MUST be open for a valid stress test
-# Process = what to check in Get-Process; Alt = fallback process name
 $RequiredApps = [ordered]@{
     "Outlook (Classic)" = @{ Process = "OUTLOOK";  Alt = "olk"       }
     "Edge"              = @{ Process = "msedge";   Alt = $null       }
@@ -1529,7 +1563,6 @@ $RequiredApps = [ordered]@{
 }
 
 function Find-AppExecutable($appName) {
-    # ── Strategy 1: Registry App Paths (most reliable for installed apps) ──
     $regRoots = @(
         "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths",
         "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths"
@@ -1554,7 +1587,6 @@ function Find-AppExecutable($appName) {
         }
     }
 
-    # ── Strategy 2: where.exe / Get-Command ──
     if ($exeNames.ContainsKey($appName)) {
         foreach ($exe in $exeNames[$appName]) {
             $found = Get-Command $exe -ErrorAction SilentlyContinue
@@ -1562,7 +1594,6 @@ function Find-AppExecutable($appName) {
         }
     }
 
-    # ── Strategy 3: Common install paths scan ──
     $searchPaths = @{
         "Outlook (Classic)" = @(
             "$env:ProgramFiles\Microsoft Office\root\Office16\OUTLOOK.EXE",
@@ -1571,32 +1602,29 @@ function Find-AppExecutable($appName) {
             "${env:ProgramFiles(x86)}\Microsoft Office\Office16\OUTLOOK.EXE",
             "$env:LOCALAPPDATA\Microsoft\WindowsApps\OUTLOOK.EXE"
         )
-        "Edge"              = @(
+        "Edge" = @(
             "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
             "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
             "$env:LOCALAPPDATA\Microsoft\Edge\Application\msedge.exe"
         )
-        "Chrome"            = @(
+        "Chrome" = @(
             "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
             "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
             "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
         )
-        "FACTENG"           = @(
-            "C:\FACTENG\FACTENG.exe",
-            "C:\FACT\FACTENG.exe",
+        "FACTENG" = @(
+            "C:\FACTENG\FACTENG.exe","C:\FACT\FACTENG.exe",
             "C:\Program Files\FACTENG\FACTENG.exe",
-            "C:\FACTERPNG\FACTERPNG.exe",
-            "C:\FACT\FACTERPNG.exe",
-            "D:\FACTENG\FACTENG.exe",
-            "D:\FACT\FACTENG.exe"
+            "C:\FACTERPNG\FACTERPNG.exe","C:\FACT\FACTERPNG.exe",
+            "D:\FACTENG\FACTENG.exe","D:\FACT\FACTENG.exe"
         )
-        "Word"              = @(
+        "Word" = @(
             "$env:ProgramFiles\Microsoft Office\root\Office16\WINWORD.EXE",
             "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\WINWORD.EXE",
             "$env:ProgramFiles\Microsoft Office\Office16\WINWORD.EXE",
             "${env:ProgramFiles(x86)}\Microsoft Office\Office16\WINWORD.EXE"
         )
-        "Excel"             = @(
+        "Excel" = @(
             "$env:ProgramFiles\Microsoft Office\root\Office16\EXCEL.EXE",
             "${env:ProgramFiles(x86)}\Microsoft Office\root\Office16\EXCEL.EXE",
             "$env:ProgramFiles\Microsoft Office\Office16\EXCEL.EXE",
@@ -1609,7 +1637,6 @@ function Find-AppExecutable($appName) {
         }
     }
 
-    # ── Strategy 4: Deep scan under Program Files (last resort, Office only) ──
     if ($appName -in @("Outlook (Classic)","Word","Excel")) {
         $exeFile = @{ "Outlook (Classic)"="OUTLOOK.EXE"; "Word"="WINWORD.EXE"; "Excel"="EXCEL.EXE" }[$appName]
         $dirs = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }
@@ -1619,7 +1646,6 @@ function Find-AppExecutable($appName) {
         }
     }
 
-    # ── Strategy 5: For FACTENG — scan all drives ──
     if ($appName -eq "FACTENG") {
         $drives = (Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -match '^[A-Z]:\\'}).Root
         foreach ($drive in $drives) {
@@ -1643,58 +1669,44 @@ function Start-WorkloadApps {
         Write-Host "  Discovering app locations..." -ForegroundColor DarkCyan
     }
 
-    $launchLog  = @()
+    $launchLog   = @()
     $anyLaunched = $false
 
     foreach ($appName in $RequiredApps.Keys) {
         $procName = $RequiredApps[$appName].Process
         $altName  = $RequiredApps[$appName].Alt
 
-        # ── Check if already running ──
         $running = Get-Process -Name $procName -ErrorAction SilentlyContinue
-        if (-not $running -and $altName) {
-            $running = Get-Process -Name $altName -ErrorAction SilentlyContinue
-        }
+        if (-not $running -and $altName) { $running = Get-Process -Name $altName -ErrorAction SilentlyContinue }
 
         if ($running) {
-            if (-not $Silent) {
-                Write-Host "  ✅ $appName — already running ($($running.Count) instance(s))" -ForegroundColor Green
-            }
+            if (-not $Silent) { Write-Host "  OK $appName — already running ($($running.Count) instance(s))" -ForegroundColor Green }
             $launchLog += [PSCustomObject]@{ App=$appName; Action="Already Running"; Path="—"; Success=$true }
             continue
         }
 
-        # ── Not running — find and launch ──
-        if (-not $Silent) { Write-Host "  🔍 $appName — not running, searching..." -ForegroundColor DarkCyan }
-
+        if (-not $Silent) { Write-Host "  >> $appName — not running, searching..." -ForegroundColor DarkCyan }
         $exePath = Find-AppExecutable $appName
 
         if ($exePath) {
             try {
                 Start-Process -FilePath $exePath -ErrorAction Stop
                 $anyLaunched = $true
-                if (-not $Silent) {
-                    Write-Host "  🚀 $appName — launched: $exePath" -ForegroundColor Cyan
-                }
+                if (-not $Silent) { Write-Host "  LAUNCHED $appName — $exePath" -ForegroundColor Cyan }
                 $launchLog += [PSCustomObject]@{ App=$appName; Action="Launched"; Path=$exePath; Success=$true }
             } catch {
-                if (-not $Silent) {
-                    Write-Host "  ❌ $appName — found at $exePath but launch failed: $($_.Exception.Message)" -ForegroundColor Red
-                }
+                if (-not $Silent) { Write-Host "  FAILED $appName — $exePath : $($_.Exception.Message)" -ForegroundColor Red }
                 $launchLog += [PSCustomObject]@{ App=$appName; Action="Launch Failed: $($_.Exception.Message)"; Path=$exePath; Success=$false }
             }
         } else {
-            if (-not $Silent) {
-                Write-Host "  ⚠️  $appName — executable not found on this device" -ForegroundColor Yellow
-            }
+            if (-not $Silent) { Write-Host "  NOT FOUND $appName — executable not found on this device" -ForegroundColor Yellow }
             $launchLog += [PSCustomObject]@{ App=$appName; Action="Not Installed / Not Found"; Path="—"; Success=$false }
         }
     }
 
-    # ── Wait for launched apps to fully load before measurement ──
     if ($anyLaunched) {
         if (-not $Silent) {
-            Write-Host "`n  ⏳ Waiting 60 seconds for launched apps to load..." -ForegroundColor DarkCyan
+            Write-Host "`n  Waiting 60 seconds for launched apps to load..." -ForegroundColor DarkCyan
             $i = 60
             while ($i -gt 0) {
                 Write-Host "     $i seconds remaining...   " -NoNewline -ForegroundColor DarkGray
@@ -1702,42 +1714,31 @@ function Start-WorkloadApps {
                 Start-Sleep -Seconds 5
                 $i -= 5
             }
-            Write-Host "  ✅ Ready — starting 10-minute measurement" -ForegroundColor Green
-        } else {
-            Start-Sleep -Seconds 60
-        }
+            Write-Host "  Ready — starting 10-minute measurement" -ForegroundColor Green
+        } else { Start-Sleep -Seconds 60 }
     } else {
-        if (-not $Silent) {
-            Write-Host "`n  ℹ️  All apps already running — starting measurement immediately" -ForegroundColor Green
-        }
+        if (-not $Silent) { Write-Host "`n  All apps already running — starting measurement immediately" -ForegroundColor Green }
     }
 
     return $launchLog
 }
 
-# ── Per-app resource thresholds (% of physical hardware) ─────────────────────
-# These define the MAXIMUM share of device resources each app should consume
-# Thresholds are relative to actual installed RAM/CPU cores — adaptive per device
 function Get-AppThresholds($sysInfo) {
     $cores  = $sysInfo.CPUCores
     $ramGB  = $sysInfo.RAMTotal
-
-    # CPU threshold = max % this app should use of total logical CPU
-    # RAM threshold = max MB this app should consume
-    # These are generous ceilings — flagged if exceeded during measurement
     return @{
-        "Outlook (Classic)" = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.12) }   # 12% RAM
-        "Outlook (New)"     = @{ CPU_Pct = [math]::Round(12 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.10) }   # 10% RAM
-        "Edge"              = @{ CPU_Pct = [math]::Round(25 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.20) }   # 20% RAM (10-16 tabs)
-        "Chrome"            = @{ CPU_Pct = [math]::Round(25 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.20) }   # 20% RAM
-        "FACTENG"           = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.15) }   # 15% RAM
-        "FACT ERP"          = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.15) }   # 15% RAM
-        "OneDrive"          = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.06) }   # 6% RAM
-        "Kaspersky"         = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }   # 8% RAM
-        "Word"              = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }   # 8% RAM
-        "Excel"             = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.10) }   # 10% RAM
-        "Teams"             = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.12) }   # 12% RAM
-        "Adobe Acrobat"     = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }   # 8% RAM
+        "Outlook (Classic)" = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.12) }
+        "Outlook (New)"     = @{ CPU_Pct = [math]::Round(12 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.10) }
+        "Edge"              = @{ CPU_Pct = [math]::Round(25 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.20) }
+        "Chrome"            = @{ CPU_Pct = [math]::Round(25 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.20) }
+        "FACTENG"           = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.15) }
+        "FACT ERP"          = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.15) }
+        "OneDrive"          = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.06) }
+        "Kaspersky"         = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }
+        "Word"              = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }
+        "Excel"             = @{ CPU_Pct = [math]::Round(15 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.10) }
+        "Teams"             = @{ CPU_Pct = [math]::Round(20 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.12) }
+        "Adobe Acrobat"     = @{ CPU_Pct = [math]::Round(10 / $cores, 1); RAM_MB = [math]::Round($ramGB * 1024 * 0.08) }
     }
 }
 
@@ -1750,14 +1751,23 @@ if (-not $Silent) {
     Write-Host "============================================`n" -ForegroundColor Blue
 }
 
-# Collect system info first (needed for adaptive thresholds)
-$sysInfo      = Get-SystemInfo
-$smartData    = Get-SMARTData
-$batteryData  = Get-BatteryHealth
-$isLaptop     = ($batteryData.Count -gt 0)
+# ── Step 0: Device type detection (runs before everything else) ──
+# This drives: battery section, sysInfo Device Type field, battery health skip
+$deviceTypeInfo = Get-DeviceType
+if (-not $Silent) {
+    $dtIcon = if ($deviceTypeInfo.IsLaptop) { "LAPTOP" } else { "DESKTOP" }
+    Write-Host "[*] Device Type: $dtIcon (detected via: $($deviceTypeInfo.DetectionMethod))" -ForegroundColor Cyan
+}
 
-# Step 0 — Launch required apps and wait for settle (skip in CrashOnly mode)
-$launchLog   = @()
+# Collect system info (needs deviceTypeInfo for Device Type field)
+$sysInfo      = Get-SystemInfo -deviceTypeInfo $deviceTypeInfo
+$smartData    = Get-SMARTData
+
+# ── Battery: pass IsLaptop from detection — no longer relies on battery count ──
+$batteryData  = Get-BatteryHealth -isLaptop $deviceTypeInfo.IsLaptop -detectionMethod $deviceTypeInfo.DetectionMethod
+
+# Step 1 — Launch required apps (skip in CrashOnly mode)
+$launchLog     = @()
 $appThresholds = Get-AppThresholds $sysInfo
 if ($Mode -ne "CrashOnly") {
     $launchLog = Start-WorkloadApps -Silent:$Silent
@@ -1785,35 +1795,46 @@ $workloadData = if ($Mode -ne "CrashOnly") {
     $wd.LaunchLog = $launchLog
     $wd
 } else { @{ Processes=@(); EdgeTabs=0; ChromeTabs=0; LaunchLog=@() } }
-$crashData    = if ($Mode -ne "PerfOnly")  { Get-WeeklyCrashReport } else { @{ Events=@(); Summary=[PSCustomObject]@{TotalEvents=0;BSODs=0;UnexpectedShutdowns=0;LowMemoryWarnings=0;AppHangs=0;DiskErrors=0;AppCrashes=0;SystemErrors=0} } }
-$verdict      = Get-HealthVerdict $perf $crashData $sysInfo
+
+$crashData = if ($Mode -ne "PerfOnly") { Get-WeeklyCrashReport } else {
+    @{ Events=@(); Summary=[PSCustomObject]@{
+        TotalEvents=0; BSODs=0; UnexpectedShutdowns=0; LowMemoryWarnings=0
+        AppHangs=0; DiskErrors=0; AppCrashes=0; SystemErrors=0 } }
+}
+
+$verdict = Get-HealthVerdict $perf $crashData $sysInfo $batteryData
 
 # Save CSV snapshot
 if ($Mode -ne "CrashOnly") {
     [PSCustomObject]@{
-        PCName          = $PCName
-        DateTime        = $ReportDate
-        CPU_Avg_Pct     = $perf.AvgCPUPct
-        CPU_Peak_Pct    = $perf.MaxCPUPct
-        CPU_P85_Pct     = $perf.P85CPUPct
-        CPU_Status      = $perf.CPUStatus
-        RAM_Avail_GB    = $perf.AvgRAMAvailGB
-        RAM_Min_GB      = $perf.MinRAMAvailGB
-        RAM_Total_GB    = $sysInfo.RAMTotal
-        RAM_Status      = $perf.RAMStatus
-        DiskQueue_Avg   = $perf.AvgDiskQueue
-        DiskQueue_Peak  = $perf.MaxDiskQueue
-        DiskBusy_Pct    = $perf.AvgDiskPct
-        Disk_Status     = $perf.DiskStatus
-        DiskLat_Read_ms = $perf.DiskLatReadMs
-        DiskLat_Write_ms= $perf.DiskLatWriteMs
-        DiskRead_MBs    = $perf.DiskReadMBs
-        DiskWrite_MBs   = $perf.DiskWriteMBs
-        PageFaults_sec  = $perf.AvgPageFaultSec
-        Net_Total_MBs   = $perf.NetTotalMBs
-        Commit_Pct      = $perf.AvgCommitPct
-        Sample_Duration = $perf.SampleDuration
-        Verdict         = $verdict.Verdict
+        PCName           = $PCName
+        DateTime         = $ReportDate
+        DeviceType       = $deviceTypeInfo.DeviceType
+        DetectionMethod  = $deviceTypeInfo.DetectionMethod
+        CPU_Avg_Pct      = $perf.AvgCPUPct
+        CPU_Peak_Pct     = $perf.MaxCPUPct
+        CPU_P85_Pct      = $perf.P85CPUPct
+        CPU_Status       = $perf.CPUStatus
+        RAM_Avail_GB     = $perf.AvgRAMAvailGB
+        RAM_Min_GB       = $perf.MinRAMAvailGB
+        RAM_Total_GB     = $sysInfo.RAMTotal
+        RAM_Status       = $perf.RAMStatus
+        DiskQueue_Avg    = $perf.AvgDiskQueue
+        DiskQueue_Peak   = $perf.MaxDiskQueue
+        DiskBusy_Pct     = $perf.AvgDiskPct
+        Disk_Status      = $perf.DiskStatus
+        DiskLat_Read_ms  = $perf.DiskLatReadMs
+        DiskLat_Write_ms = $perf.DiskLatWriteMs
+        DiskRead_MBs     = $perf.DiskReadMBs
+        DiskWrite_MBs    = $perf.DiskWriteMBs
+        PageFaults_sec   = $perf.AvgPageFaultSec
+        Net_Total_MBs    = $perf.NetTotalMBs
+        Commit_Pct       = $perf.AvgCommitPct
+        Sample_Duration  = $perf.SampleDuration
+        Battery_IsLaptop = $deviceTypeInfo.IsLaptop
+        Battery_Health   = if ($deviceTypeInfo.IsLaptop -and $batteryData[0] -and -not $batteryData[0].IsNA) { $batteryData[0].HealthPct } else { "N/A" }
+        Battery_Cycles   = if ($deviceTypeInfo.IsLaptop -and $batteryData[0] -and -not $batteryData[0].IsNA) { $batteryData[0].CycleCount } else { "N/A" }
+        Verdict          = $verdict.Verdict
         BSODs_30d        = $crashData.Summary.BSODs
         Shutdowns_30d    = $crashData.Summary.UnexpectedShutdowns
         LowMem_30d       = $crashData.Summary.LowMemoryWarnings
@@ -1829,7 +1850,8 @@ $html | Out-File -FilePath $ReportFile -Encoding UTF8 -Force
 # Console summary
 if (-not $Silent) {
     Write-Host "`n RESULT SUMMARY" -ForegroundColor White
-    Write-Host "─────────────────────────────────────" -ForegroundColor DarkGray
+    Write-Host "-------------------------------------" -ForegroundColor DarkGray
+    Write-Host " Device    : $($deviceTypeInfo.DeviceType)  [$($deviceTypeInfo.DetectionMethod)]" -ForegroundColor Cyan
     Write-Host " Verdict   : $($verdict.Verdict)" -ForegroundColor $(if ($verdict.Verdict -eq "PASS") {"Green"} elseif ($verdict.Verdict -eq "FAIL") {"Red"} else {"Yellow"})
     Write-Host " CPU Avg   : $($perf.AvgCPUPct)%  Peak: $($perf.MaxCPUPct)%  [$($perf.CPUStatus)]"
     Write-Host " RAM Free  : $($perf.AvgRAMAvailGB) GB  Min: $($perf.MinRAMAvailGB) GB  [$($perf.RAMStatus)]"
@@ -1839,10 +1861,15 @@ if (-not $Silent) {
     Write-Host " Shutdowns : $($crashData.Summary.UnexpectedShutdowns)"
     Write-Host " Low Mem   : $($crashData.Summary.LowMemoryWarnings)"
     Write-Host " App Hangs : $($crashData.Summary.AppHangs)"
-    Write-Host "─────────────────────────────────────" -ForegroundColor DarkGray
+    if ($deviceTypeInfo.IsLaptop) {
+        $bh = if ($batteryData[0] -and -not $batteryData[0].IsNA -and $null -ne $batteryData[0].HealthPct) { "$($batteryData[0].HealthPct)% — $($batteryData[0].HealthRating)" } else { "Not detected" }
+        Write-Host " Battery   : $bh" -ForegroundColor $(if ($batteryData[0].HealthPct -ge 80) {"Green"} elseif ($batteryData[0].HealthPct -ge 60) {"Yellow"} else {"Red"})
+    } else {
+        Write-Host " Battery   : N/A (Desktop)" -ForegroundColor DarkGray
+    }
+    Write-Host "-------------------------------------" -ForegroundColor DarkGray
     Write-Host "`n HTML Report : $ReportFile" -ForegroundColor Cyan
-    if ($Mode -ne "CrashOnly") {
-    Write-Host " CSV Snapshot: $CSVFile" -ForegroundColor Cyan }
+    if ($Mode -ne "CrashOnly") { Write-Host " CSV Snapshot: $CSVFile" -ForegroundColor Cyan }
     Write-Host ""
     Start-Process $ReportFile
 }
