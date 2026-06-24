@@ -1358,7 +1358,7 @@ function buildFleetReport() {
     d => d.actionCategory === 'HEALTHY',           // 14 Healthy
     null,                                          // 15 (retired)
     d => d.isLaptop && d.platform !== 'macos',     // 16 Laptops only
-    d => !d.isLaptop && d.platform !== 'macos',    // 17 Desktops/PC only
+    d => !d.isLaptop && d.platform !== 'macos' && d.deviceType !== 'UNKNOWN',    // 17 Desktops/PC only
     d => d.platform === 'macos',                   // 18 MacBooks only
     d => d.platform !== 'macos',                   // 19 Windows only
     d => !!d.isCriticalStack,                      // 20 Critical (stacked issues)
@@ -1384,9 +1384,9 @@ function buildFleetReport() {
     <div class="kpi-val" style="color:var(--accent)">${total}</div>
     <div class="kpi-label">Total Devices</div>
     <div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap">
-      <span style="font-size:11px;color:var(--muted);white-space:nowrap">💻 ${laptopCount} Laptops</span>
-      <span style="font-size:11px;color:var(--muted);white-space:nowrap">🖥️ ${desktopCount} Desktops</span>
-      <span style="font-size:11px;color:var(--muted);white-space:nowrap">🍎 ${macbookCount} MacBooks</span>
+      <span class="kpi-subfilter" data-fi="16" onclick="event.stopPropagation();applyKpiFilter(16)" style="font-size:11px;color:var(--muted);white-space:nowrap;cursor:pointer;text-decoration:underline;text-decoration-style:dotted" onmouseenter="this.style.color='var(--accent)'" onmouseleave="this.style.color=activeFilter===16?'var(--accent)':'var(--muted)'">💻 ${laptopCount} Laptops</span>
+      <span class="kpi-subfilter" data-fi="17" onclick="event.stopPropagation();applyKpiFilter(17)" style="font-size:11px;color:var(--muted);white-space:nowrap;cursor:pointer;text-decoration:underline;text-decoration-style:dotted" onmouseenter="this.style.color='var(--accent)'" onmouseleave="this.style.color=activeFilter===17?'var(--accent)':'var(--muted)'">🖥️ ${desktopCount} Desktops</span>
+      <span class="kpi-subfilter" data-fi="18" onclick="event.stopPropagation();applyKpiFilter(18)" style="font-size:11px;color:var(--muted);white-space:nowrap;cursor:pointer;text-decoration:underline;text-decoration-style:dotted" onmouseenter="this.style.color='var(--accent)'" onmouseleave="this.style.color=activeFilter===18?'var(--accent)':'var(--muted)'">🍎 ${macbookCount} MacBooks</span>
     </div>
   </div>` + kpiDefs.map(k => {
     return `<div class="kpi-card" data-fi="${k.fi}" style="cursor:${k.fi!==0&&k.fi!==6?'pointer':'default'};transition:transform .15s,box-shadow .15s" onmouseenter="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,.12)'" onmouseleave="this.style.transform='';this.style.boxShadow=''" onclick="applyKpiFilter(${k.fi})">
@@ -1827,11 +1827,15 @@ function applyKpiFilter(fi) {
     activeFilter = null;
     filterDeviceTable(null);
     document.querySelectorAll('.kpi-card').forEach(c => c.style.outline = '');
+    document.querySelectorAll('.kpi-subfilter').forEach(s => s.style.color = 'var(--muted)');
   } else {
     activeFilter = fi;
     filterDeviceTable(fn);
     document.querySelectorAll('.kpi-card').forEach((c) => {
       c.style.outline = parseInt(c.getAttribute('data-fi')) === fi ? '2px solid var(--accent)' : '';
+    });
+    document.querySelectorAll('.kpi-subfilter').forEach((s) => {
+      s.style.color = parseInt(s.getAttribute('data-fi')) === fi ? 'var(--accent)' : 'var(--muted)';
     });
   }
 }
@@ -2316,7 +2320,7 @@ function snapshotHTML() {
     + '<div id="fleet">\n'
     + '<div id="fltr" style="display:none;background:#e8eaf6;color:#1a237e;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:600;margin-bottom:8px"></div>'
     + '<div class="kpi-grid">'
-    + '<div class="kpi"><div class="kv" style="color:#1a237e">' + total + '</div><div class="kl">Total Devices</div><div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap"><span style="font-size:11px;color:#7f8c8d;white-space:nowrap">\uD83D\uDCBB ' + laptopCnt + ' Laptops</span><span style="font-size:11px;color:#7f8c8d;white-space:nowrap">\uD83D\uDDA5\uFE0F ' + desktopCnt + ' Desktops</span><span style="font-size:11px;color:#7f8c8d;white-space:nowrap">\uD83C\uDF4E ' + macbookCnt + ' MacBooks</span></div></div>'
+    + '<div class="kpi"><div class="kv" style="color:#1a237e">' + total + '</div><div class="kl">Total Devices</div><div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap"><span class="kpi-subfilter" data-fi="8" onclick="event.stopPropagation();applyFilter(8)" style="font-size:11px;color:#7f8c8d;white-space:nowrap;cursor:pointer;text-decoration:underline;text-decoration-style:dotted">\uD83D\uDCBB ' + laptopCnt + ' Laptops</span><span class="kpi-subfilter" data-fi="9" onclick="event.stopPropagation();applyFilter(9)" style="font-size:11px;color:#7f8c8d;white-space:nowrap;cursor:pointer;text-decoration:underline;text-decoration-style:dotted">\uD83D\uDDA5\uFE0F ' + desktopCnt + ' Desktops</span><span class="kpi-subfilter" data-fi="10" onclick="event.stopPropagation();applyFilter(10)" style="font-size:11px;color:#7f8c8d;white-space:nowrap;cursor:pointer;text-decoration:underline;text-decoration-style:dotted">\uD83C\uDF4E ' + macbookCnt + ' MacBooks</span></div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(4)"><div class="kv" style="color:#27ae60">' + catHealthy2 + '</div><div class="kl">\u2705 Healthy</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(1)"><div class="kv" style="color:' + (catReplace2>0?'#c0392b':'#27ae60') + '">' + catReplace2 + '</div><div class="kl">\u274C Needs Replacement</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(7)"><div class="kv" style="color:' + (catRepairHardware2>0?'#e74c3c':'#27ae60') + '">' + catRepairHardware2 + '</div><div class="kl">\uD83D\uDD29 Hardware Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
@@ -2342,8 +2346,8 @@ function snapshotHTML() {
     + '<script>\n'
     + 'var sc=-1,sa=true,activeF=null;\n'
     + 'var allDevices=' + JSON.stringify(devices) + ';\n'
-    + 'var kpiFilters=[null,function(d){return d.actionCategory==="REPLACE";},function(d){return d.actionCategory==="REPAIR";},function(d){return d.actionCategory==="UPGRADE";},function(d){return d.actionCategory==="HEALTHY";},function(d){return !!d.isCriticalStack;},function(d){return d.repairType==="SOFTWARE"||d.repairType==="BOTH";},function(d){return d.repairType==="HARDWARE"||d.repairType==="BOTH";}];\n'
-    + 'function applyFilter(fi){var fn=kpiFilters[fi]||null;if(activeF===fi){activeF=null;fn=null;}else{activeF=fi;}var rows=document.querySelectorAll("#dt tbody tr");var shown=0;rows.forEach(function(r){if(!fn){r.style.display="";}else{var idx=parseInt(r.getAttribute("data-idx"));var d=allDevices[idx];var show=d&&fn(d);r.style.display=show?"":"none";if(show)shown++;}});var lbl=document.getElementById("fltr");if(lbl){lbl.textContent=fn?shown+" device(s) shown \u2014 click the same card again to clear filter":"";lbl.style.display=fn?"":"none";}}\n'
+    + 'var kpiFilters=[null,function(d){return d.actionCategory==="REPLACE";},function(d){return d.actionCategory==="REPAIR";},function(d){return d.actionCategory==="UPGRADE";},function(d){return d.actionCategory==="HEALTHY";},function(d){return !!d.isCriticalStack;},function(d){return d.repairType==="SOFTWARE"||d.repairType==="BOTH";},function(d){return d.repairType==="HARDWARE"||d.repairType==="BOTH";},function(d){return d.isLaptop&&d.platform!=="macos";},function(d){return !d.isLaptop&&d.platform!=="macos"&&d.deviceType!=="UNKNOWN";},function(d){return d.platform==="macos";}];\n'
+    + 'function applyFilter(fi){var fn=kpiFilters[fi]||null;if(activeF===fi){activeF=null;fn=null;}else{activeF=fi;}var rows=document.querySelectorAll("#dt tbody tr");var shown=0;rows.forEach(function(r){if(!fn){r.style.display="";}else{var idx=parseInt(r.getAttribute("data-idx"));var d=allDevices[idx];var show=d&&fn(d);r.style.display=show?"":"none";if(show)shown++;}});var lbl=document.getElementById("fltr");if(lbl){lbl.textContent=fn?shown+" device(s) shown \u2014 click the same card again to clear filter":"";lbl.style.display=fn?"":"none";}document.querySelectorAll(".kpi-subfilter").forEach(function(s){s.style.color=(parseInt(s.getAttribute("data-fi"))===activeF)?"#1a237e":"#7f8c8d";});}\n'
     + 'function showFleetPanel(){document.getElementById("fleet").style.display="";document.querySelectorAll("[id^=dv]").forEach(function(e){e.style.display="none";});window.scrollTo(0,0);}\n'
     + 'function openDev(i){document.getElementById("fleet").style.display="none";document.querySelectorAll("[id^=dv]").forEach(function(e){e.style.display="none";});var el=document.getElementById("dv"+i);if(el)el.style.display="";window.scrollTo(0,0);}\n'
     + 'function srt(col){var tb=document.querySelector("#dt tbody");var rows=Array.from(tb.querySelectorAll("tr"));var ths=document.querySelectorAll("#dt thead th");ths.forEach(function(th){th.className="";});if(sc===col){sa=!sa;}else{sc=col;sa=true;}ths[col].className=sa?"asc":"desc";var keys=["data-pc","data-age","data-os","data-ram","data-cpu","data-dq","data-disk","data-bsod","data-lowmem","data-devtype","data-smart","data-bat","data-score","data-twoyear","data-action","data-verdict"];rows.sort(function(a,b){var av=a.getAttribute(keys[col])||"";var bv=b.getAttribute(keys[col])||"";var an=parseFloat(av),bn=parseFloat(bv);var r=(!isNaN(an)&&!isNaN(bn))?an-bn:av.localeCompare(bv);return sa?r:-r;});rows.forEach(function(r){tb.appendChild(r);});}\n'
