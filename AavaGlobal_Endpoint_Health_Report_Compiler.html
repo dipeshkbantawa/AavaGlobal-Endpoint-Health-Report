@@ -1,0 +1,2333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aava Global Endpoint Health Report — Windows &amp; macOS</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=DM+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f0f2f7;--surface:#fff;--surface2:#f8f9ff;--border:#e8eaf0;--accent:#1a237e;--green:#27ae60;--amber:#e67e22;--red:#e74c3c;--muted:#7f8c8d;--text:#2c3e50}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);font-size:13px}
+/* ── TOPBAR ── */
+.topbar{background:var(--accent);color:#fff;padding:12px 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+.topbar h1{font-size:17px;font-weight:700;letter-spacing:.3px}
+.topbar .sub{font-size:11px;opacity:.7;margin-top:2px}
+/* ── SHELL ── */
+.shell{display:flex;min-height:calc(100vh - 48px)}
+/* ── SIDEBAR ── */
+.sidebar{width:240px;background:#fff;border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;position:sticky;top:48px;height:calc(100vh - 48px);overflow-y:auto}
+.sidebar-inner{padding:16px 12px;flex:1}
+.dev-list-title{font-size:10px;font-weight:700;letter-spacing:1px;color:var(--muted);text-transform:uppercase;padding:0 4px;margin-bottom:8px}
+.device-chip{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-radius:8px;margin-bottom:4px;cursor:pointer;transition:background .15s;border:none;background:none;width:100%;text-align:left}
+.device-chip:hover{background:var(--surface2)}
+.device-chip.active{background:#e8eaf6}
+.chip-name{font-size:12px;font-weight:700;color:var(--accent)}
+.chip-sub{font-size:10px;color:var(--muted);margin-top:1px}
+.chip-badge{font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px}
+.bp{background:#27ae6020;color:#27ae60}
+.bw{background:#e67e2220;color:#e67e22}
+.bf{background:#e74c3c20;color:#e74c3c}
+.action-btns{padding:12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px}
+/* ── MAIN ── */
+.main{flex:1;padding:24px;overflow:auto;min-width:0}
+/* ── UPLOAD ── */
+.upload-card{background:#fff;border-radius:14px;padding:28px;box-shadow:0 2px 8px rgba(0,0,0,.07);margin-bottom:20px}
+.upload-zone{border:2px dashed var(--border);border-radius:10px;padding:32px;text-align:center;cursor:pointer;transition:.2s;color:var(--muted)}
+.upload-zone:hover,.upload-zone.drag{border-color:var(--accent);background:#f0f4ff;color:var(--accent)}
+.upload-icon{font-size:36px;margin-bottom:10px}
+.upload-title{font-size:15px;font-weight:700;margin-bottom:4px}
+.upload-sub{font-size:12px}
+#fileInput{display:none}
+/* ── BUTTONS ── */
+.btn{padding:9px 16px;border-radius:8px;border:none;cursor:pointer;font-size:13px;font-weight:600;font-family:inherit;transition:.2s}
+.btn-primary{background:var(--accent);color:#fff}
+.btn-primary:hover{background:#283593}
+.btn-ghost{background:#fff;color:var(--accent);border:1px solid var(--border)}
+.btn-ghost:hover{background:var(--surface2)}
+.btn-danger{background:#fff;color:var(--red);border:1px solid #fde8e8}
+.btn-danger:hover{background:#fde8e8}
+/* ── EMPTY STATE ── */
+.empty-state{text-align:center;padding:60px 20px;color:var(--muted)}
+.empty-icon{font-size:48px;margin-bottom:16px}
+/* ── SECTION TITLES ── */
+.section-title{font-size:14px;font-weight:700;color:var(--accent);margin:0 0 12px;padding-bottom:6px;border-bottom:2px solid var(--border)}
+/* ── KPI ── */
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-bottom:24px}
+.kpi-card{background:#fff;border-radius:12px;padding:16px 18px;box-shadow:0 1px 4px rgba(0,0,0,.06);position:relative;overflow:hidden}
+.kpi-val{font-size:28px;font-weight:800;font-family:'DM Mono',monospace}
+.kpi-label{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.4}
+/* ── FITNESS BARS ── */
+.fit-row{display:grid;grid-template-columns:180px 1fr 40px;align-items:center;gap:12px;margin-bottom:10px}
+.fit-label{font-size:12px;font-weight:500}
+.fit-bar-bg{background:var(--border);border-radius:8px;height:22px;overflow:hidden}
+.fit-bar-fill{height:100%;border-radius:8px;display:flex;align-items:center;padding-left:8px;color:#fff;font-size:11px;font-weight:700;transition:width .4s}
+.fit-count{font-weight:700;font-family:'DM Mono',monospace;text-align:right}
+/* ── DEVICE TABLE ── */
+.dt-wrap{overflow-x:auto;border-radius:12px;box-shadow:0 1px 4px rgba(0,0,0,.07)}
+table.dt{width:100%;border-collapse:collapse;background:#fff;font-size:12px}
+table.dt th{background:var(--accent);color:#fff;padding:9px 8px;text-align:left;font-size:11px;font-weight:600;white-space:nowrap;cursor:pointer;user-select:none}
+table.dt th:hover{background:#283593}
+table.dt th.asc::after{content:' ↑'}
+table.dt th.desc::after{content:' ↓'}
+table.dt td{padding:8px 8px;border-bottom:1px solid var(--border);vertical-align:middle}
+table.dt tr:last-child td{border:none}
+table.dt tr.row-fail td{background:#fff5f5}
+table.dt tr.row-warn td{background:#fffaf0}
+table.dt tr:hover td{filter:brightness(.97);cursor:pointer}
+.mini-bar-wrap{display:flex;align-items:center;gap:5px}
+.mini-bar{background:var(--border);border-radius:3px;height:10px;width:60px}
+.mini-bar-fill{height:100%;border-radius:3px}
+.score-pill{display:inline-block;padding:3px 8px;border-radius:20px;border:2px solid;font-weight:800;font-family:'DM Mono',monospace;font-size:12px}
+.badge{display:inline-block;padding:3px 7px;border-radius:6px;font-size:10px;font-weight:700;white-space:nowrap}
+.badge-pass{background:#27ae6015;color:#27ae60;border:1px solid #27ae60}
+.badge-warn{background:#e67e2215;color:#e67e22;border:1px solid #e67e22}
+.badge-fail{background:#e74c3c15;color:#e74c3c;border:1px solid #e74c3c}
+.badge-fit{background:#27ae6015;color:#27ae60;border:1px solid #27ae60}
+.badge-margin{background:#e67e2215;color:#e67e22;border:1px solid #e67e22}
+.badge-upgrade{background:#e74c3c15;color:#e74c3c;border:1px solid #e74c3c}
+.badge-replace{background:#c0392b20;color:#c0392b;border:1px solid #c0392b}
+/* ── RECOMMENDATIONS ── */
+.rec-box{background:#fff;border-left:4px solid var(--amber);border-radius:0 10px 10px 0;padding:14px 18px;margin-bottom:10px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+.rec-box.green{border-color:var(--green)}
+.rec-box.red{border-color:var(--red)}
+.rec-title{font-weight:700;margin-bottom:5px}
+.rec-body{font-size:12px;color:#444;line-height:1.6}
+/* ── FLEET HEADER ── */
+.fleet-header{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:24px;flex-wrap:wrap;gap:12px}
+.fleet-title{font-size:26px;font-weight:800;color:var(--accent)}
+.fleet-sub{color:var(--muted);font-size:13px;margin-top:4px}
+/* ── DEVICE DETAIL ── */
+.back-btn{display:inline-flex;align-items:center;gap:6px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 14px;cursor:pointer;font-size:13px;font-weight:600;color:var(--accent);margin-bottom:20px}
+.back-btn:hover{background:#e8eaf6}
+.detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px}
+.detail-card{background:var(--surface2);border-radius:10px;padding:16px}
+.detail-card h4{font-size:13px;font-weight:700;color:var(--accent);margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+.detail-row{display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border)}
+.detail-row:last-child{border:none}
+.detail-key{color:var(--muted);font-size:12px}
+.detail-val{font-size:12px;text-align:right;max-width:55%}
+.proc-grid{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px}
+.proc-card{padding:6px 12px;border-radius:16px;font-size:12px;border:1px solid var(--border);background:#fff}
+.crash-table-wrap{overflow-x:auto;border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+table.ct{width:100%;border-collapse:collapse;background:#fff;font-size:12px}
+table.ct th{background:var(--accent);color:#fff;padding:7px 10px;text-align:left;font-size:11px;font-weight:600}
+table.ct td{padding:7px 10px;border-bottom:1px solid var(--border)}
+table.ct tr:last-child td{border:none}
+/* ── SMART / BATTERY BADGES ── */
+.badge-smart-ok{background:#27ae6015;color:#27ae60;border:1px solid #27ae60}
+.badge-smart-warn{background:#e67e2215;color:#e67e22;border:1px solid #e67e22}
+.badge-smart-fail{background:#e74c3c15;color:#e74c3c;border:1px solid #e74c3c}
+.badge-smart-na{background:#ecf0f115;color:#7f8c8d;border:1px solid #bdc3c7}
+.badge-bat-good{background:#27ae6015;color:#27ae60;border:1px solid #27ae60}
+.badge-bat-fair{background:#e67e2215;color:#e67e22;border:1px solid #e67e22}
+.badge-bat-poor{background:#e74c3c15;color:#e74c3c;border:1px solid #e74c3c}
+.badge-bat-na{background:#ecf0f115;color:#7f8c8d;border:1px solid #bdc3c7}
+.badge-laptop{background:#1565c015;color:#1565c0;border:1px solid #1565c0}
+.badge-desktop{background:#2e7d3215;color:#2e7d32;border:1px solid #2e7d32}
+/* ── OS PLATFORM PILLS ── */
+.badge-macos{background:#1d1d1f15;color:#1d1d1f;border:1px solid #86868b}
+.badge-windows{background:#0078d420;color:#0063b1;border:1px solid #0078d4}
+/* ── macOS-specific crash counter colours ── */
+.badge-panic{background:#e74c3c15;color:#e74c3c;border:1px solid #e74c3c}
+/* ── SMART DETAIL TABLE ── */
+.smart-mini-table{width:100%;border-collapse:collapse;font-size:11px;margin-top:6px}
+.smart-mini-table th{background:#f0f4ff;color:var(--accent);padding:5px 7px;text-align:left;font-size:10px;font-weight:700}
+.smart-mini-table td{padding:5px 7px;border-bottom:1px solid var(--border);vertical-align:middle}
+.smart-mini-table tr:last-child td{border:none}
+/* ── PRINT ── */
+@media print{
+  .sidebar{display:none!important}
+  .main{width:100%!important}
+  .btn{display:none!important}
+  body{background:#fff}
+  table{page-break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div>
+    <div class="h1" style="font-size:16px;font-weight:700;color:#fff">Aava Global Endpoint Health Report</div>
+    <div class="sub">IT Infrastructure — Windows &amp; macOS Device Health Assessment</div>
+  </div>
+</div>
+
+<div class="shell">
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+    <div class="sidebar-inner">
+      <div class="upload-zone" id="uploadZone" onclick="document.getElementById('fileInput').click()">
+        <div class="upload-icon">📂</div>
+        <div class="upload-title">Upload Reports</div>
+        <div class="upload-sub">Windows &amp; macOS device HTML reports</div>
+      </div>
+      <input type="file" id="fileInput" accept=".html" multiple>
+      <br>
+      <div class="dev-list-title" id="devListTitle" style="display:none">Loaded Devices</div>
+      <div id="deviceList"></div>
+    </div>
+    <div class="action-btns" id="actionBtns" style="display:none">
+      <button class="btn btn-primary" onclick="showFleet()">⚡ Compile Endpoint Report</button>
+      <button class="btn btn-ghost" onclick="snapshotHTML()">💾 HTML Snapshot</button>
+      <button class="btn btn-ghost" onclick="exportCSV()">📊 Export CSV</button>
+      <button class="btn btn-ghost" onclick="window.print()">🖨️ Print / PDF</button>
+      <button class="btn btn-danger" onclick="clearAll()">🗑️ Clear All</button>
+    </div>
+  </div>
+
+  <!-- MAIN -->
+  <div class="main">
+    <!-- EMPTY STATE -->
+    <div id="emptyState">
+      <div class="empty-state">
+        <div class="empty-icon">📊</div>
+        <div style="font-size:18px;font-weight:700;margin-bottom:8px">Upload Device Reports</div>
+        <div style="color:var(--muted)">Upload individual device HTML health reports from the sidebar to compile a fleet overview.</div>
+      </div>
+    </div>
+
+    <!-- FLEET VIEW -->
+    <div id="fleetView" style="display:none">
+      <div class="fleet-header">
+        <div>
+          <div class="fleet-title">Endpoint Health Overview</div>
+          <div class="fleet-sub" id="fleetSub"></div>
+        </div>
+      </div>
+      <div class="kpi-grid" id="kpiGrid"></div>
+      <div class="section-title">All Devices</div>
+      <div id="filterLabel" style="display:none;background:#e8eaf6;color:var(--accent);padding:8px 14px;border-radius:8px;font-size:12px;font-weight:600;margin-bottom:8px"></div>
+      <div class="dt-wrap">
+        <table class="dt" id="devTable">
+          <thead><tr>
+            <th onclick="sortTable(0)">Device</th>
+            <th onclick="sortTable(1)">Age</th>
+            <th onclick="sortTable(2)">OS</th>
+            <th onclick="sortTable(3)">RAM</th>
+            <th onclick="sortTable(4)">CPU %</th>
+            <th onclick="sortTable(5)">Disk Queue</th>
+            <th onclick="sortTable(6)">Disk Errors</th>
+            <th onclick="sortTable(7)">Power Outages</th>
+            <th onclick="sortTable(8)">Low Mem</th>
+            <th onclick="sortTable(9)">Device Type</th>
+            <th onclick="sortTable(10)">SMART</th>
+            <th onclick="sortTable(11)">Battery</th>
+            <th onclick="sortTable(12)">Fitness</th>
+            <th onclick="sortTable(13)">2-Year Rating</th>
+            <th onclick="sortTable(14)">Action</th>
+            <th onclick="sortTable(15)">Verdict</th>
+            <th></th>
+          </tr></thead>
+          <tbody id="deviceTableBody"></tbody>
+        </table>
+      </div>
+      <br>
+      <div class="section-title">Devices with Error Types</div>
+      <div id="recommendations"></div>
+      <br>
+      <div class="section-title">Component Replacement &amp; Upgrade Plan</div>
+      <div id="componentPlan"></div>
+      <br>
+      <div class="section-title">Devices Needing 2+ Components Replaced or Upgraded</div>
+      <div id="multiComponentPlan"></div>
+    </div>
+
+    <!-- DEVICE DETAIL -->
+    <div id="deviceDetail" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:8px">
+        <button class="back-btn" onclick="showFleet()" title="Press Escape to go back">
+          ← Back to Endpoint Overview
+        </button>
+        <span style="font-size:11px;color:var(--muted)">Press <kbd style="background:var(--surface2);border:1px solid var(--border);border-radius:4px;padding:1px 5px">Esc</kbd> to go back</span>
+      </div>
+      <div id="detailContent"></div>
+      <div style="margin-top:28px;padding-top:16px;border-top:1px solid var(--border)">
+        <button class="back-btn" onclick="showFleet()">← Back to Endpoint Overview</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════════════════
+const devices = [];
+let fleetVisible = false;
+let sortCol = -1, sortAsc = true;
+
+// ═══════════════════════════════════════════════════════════════════════
+// FILE HANDLING
+// ═══════════════════════════════════════════════════════════════════════
+const zone = document.getElementById('uploadZone');
+zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag'); });
+zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
+zone.addEventListener('drop', e => { e.preventDefault(); zone.classList.remove('drag'); handleFiles(e.dataTransfer.files); });
+document.getElementById('fileInput').addEventListener('change', e => handleFiles(e.target.files));
+
+function handleFiles(files) {
+  if (!files || files.length === 0) return;
+  Array.from(files).forEach(f => {
+    if (!f.name.endsWith('.html')) { console.warn('Skipping:', f.name); return; }
+    const reader = new FileReader();
+    reader.onload = e => {
+      try {
+        const data = parseReport(e.target.result, f.name);
+        if (data && data.pcName) {
+          const idx = devices.findIndex(d => d.pcName === data.pcName);
+          if (idx >= 0) devices[idx] = data; else devices.push(data);
+          console.log('Loaded:', data.pcName, '| Platform:', data.platform, '| Score:', data.fitnessScore, '| Verdict:', data.verdict);
+          renderSidebar();
+        } else {
+          console.error('Parse returned no pcName for:', f.name);
+        }
+      } catch (err) {
+        console.error('Parse error:', f.name, err.message, err.stack ? '\n' + err.stack.split('\n').slice(0,4).join('\n') : '');
+        alert('Could not parse: ' + f.name + '\n\nError: ' + err.message + '\n\nMake sure this is a valid Windows or macOS health report generated by the Aava health scripts.');
+      }
+    };
+    reader.readAsText(f);
+  });
+}
+
+function clearAll() {
+  devices.length = 0;
+  renderSidebar();
+  showEmpty();
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// PARSER — AUTO-DETECTS WINDOWS vs macOS REPORTS
+// ═══════════════════════════════════════════════════════════════════════
+function parseReport(html, filename) {
+  if (!html || html.length < 100) throw new Error('File too small');
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  if (!doc.body) throw new Error('Invalid HTML');
+  const bodyText = doc.body.innerText || '';
+  if (bodyText.length < 50) throw new Error('Body empty');
+
+  // ── Detect platform ───────────────────────────────────────────────────
+  // macOS reports contain macOS-specific markers
+  const isMac = /macOS|Mac Health|macos|Apple Silicon|MacBook|Kernel Panic|ioreg|diskutil|memory pressure/i.test(html)
+    && !/Win32_|BSOD|Kernel-Power 41|WMI|Windows/i.test(html.substring(0, 2000));
+
+  return isMac ? parseMacReport(doc, bodyText, html, filename)
+               : parseWindowsReport(doc, bodyText, html, filename);
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// macOS REPORT PARSER
+// ═══════════════════════════════════════════════════════════════════════
+function parseMacReport(doc, bodyText, html, filename) {
+  // ── Safe helpers ────────────────────────────────────────────────────
+  function rx(pat)       { try { const m = bodyText.match(pat); return (m && m[1] !== undefined) ? m[1].trim() : null; } catch(e) { return null; } }
+  function rxN(pat)      { const v = rx(pat); return (v !== null && v !== '') ? parseFloat(v) : null; }
+  function safeText(el)  { try { return el ? (el.textContent || '').trim() : ''; } catch(e) { return ''; } }
+  function safeInt(v)    { const n = parseInt(v); return isNaN(n) ? 0 : n; }
+  function safeFloat(v)  { const n = parseFloat(v); return isNaN(n) ? 0 : n; }
+
+  function kv(label) {
+    try {
+      // Normalize: collapse all whitespace/nbsp to single space for comparison
+      const norm = t => (t || '').replace(/[\s\u00a0]+/g, ' ').trim();
+      const labelN = norm(label);
+      // Match .kv rows: <div class="kv"><span class="kv-label">X</span><span class="kv-val">Y</span></div>
+      for (const row of doc.querySelectorAll('.kv')) {
+        const children = Array.from(row.children);
+        if (children.length >= 2 && norm(safeText(children[0])) === labelN)
+          return safeText(children[1]);
+      }
+      // Fallback: any element whose normalized text equals label — take its next sibling
+      for (const el of doc.querySelectorAll('[class*="kv"]')) {
+        if (norm(safeText(el)) === labelN && el.nextElementSibling)
+          return safeText(el.nextElementSibling);
+      }
+    } catch(e) {}
+    return null;
+  }
+
+  // ── PC Name ─────────────────────────────────────────────────────────
+  const title = safeText(doc.querySelector('title'));
+  // Title format: "Mac Health Report — HOSTNAME"
+  // Hostname may contain hyphens (e.g. MAC-SPARE2-HO), so match everything after the em-dash
+  let pcName = ((title.match(/[—]\s*(.+)$/)||[])[1] || '').trim()
+    || kv('Hostname') || rx(/Hostname\s*[:\n]\s*([^\n]+)/)
+    || filename.replace(/_HealthReport.*/,'').replace(/\.html$/i,'').trim()
+    || 'Unknown-Mac';
+
+  // ── OS / Model ──────────────────────────────────────────────────────
+  const os       = kv('OS') || rx(/macOS\s+([\d.]+(?:\s+\w+)?)/) || 'macOS';
+  const model    = kv('Model') || rx(/Model(?:\s+Name)?\s*[:\n]\s*([^\n]+)/) || 'Mac';
+  const modelIdentifier = kv('Model Identifier') || rx(/Model Identifier\s*[:\n]\s*([^\n]+)/) || null;
+  const serial   = kv('Serial') || '—';
+  const cpuLabel = kv('CPU') || rx(/Chip\s*[:\n]\s*([^\n]+)/) || rx(/Processor\s*[:\n]\s*([^\n]+)/) || '—';
+  const cpuCores = rx(/Cores\/Threads\s*[:\n]\s*([\d]+)/) || rx(/(\d+)\s*physical/i) || '—';
+  const lastBoot = kv('Last Boot') || rx(/Last Boot\s*[:\n]\s*([^\n]+)/) || '—';
+  const uptime   = kv('Uptime') || rx(/(\d+d \d+h \d+m)/) || '—';
+
+  // Device age — estimated from model identifier release year (see Mac_HReport.sh).
+  // Not an exact purchase date; reflects the model's documented launch year.
+  const deviceAgeRaw = kv('Estimated Device Age') || '';
+  const deviceAgeStr = deviceAgeRaw.replace(/\s*\(model released.*\)/i, '').trim() || 'Unknown';
+  const ageYearsMatch = deviceAgeRaw.match(/([\d.]+)\s*yr/);
+  const releaseYearMatch = deviceAgeRaw.match(/released\s*(\d{4})/i);
+  const deviceAgeYears = ageYearsMatch ? parseFloat(ageYearsMatch[1]) : null;
+  const deviceReleaseYear = releaseYearMatch ? parseInt(releaseYearMatch[1]) : null;
+
+  // ── Device type ──────────────────────────────────────────────────────
+  const deviceTypeRaw = kv('Device Type') || kv('Detection') || '';
+  const isLaptop = /LAPTOP|MacBook/i.test(deviceTypeRaw) || /MacBook/i.test(model);
+  const deviceType = isLaptop ? 'LAPTOP' : 'DESKTOP';
+
+  // ── RAM ──────────────────────────────────────────────────────────────
+  const ramRawKv   = kv('Total RAM') || '';
+  const ramTotal   = safeFloat(ramRawKv) || rxN(/Total RAM\s*[:\n]?\s*([\d.]+)\s*GB/) || 0;
+  const ramAvailKv = kv('Avg Free (10 min)') || kv('Available') || kv('Avg Free') || '';
+  const ramAvail   = safeFloat(ramAvailKv) || rxN(/Avg Free[^:\n]*[:\n]?\s*([\d.]+)\s*GB/) || 0;
+  const ramUsedKv  = kv('Used') || '';
+  const ramUsedPct = Math.round(safeFloat((ramUsedKv.match(/([\d.]+)\s*%/)||[])[1])
+    || safeFloat((bodyText.match(/RAM.*?([\d.]+)%\s*used/i)||[])[1]) || 0);
+
+  // ── CPU ──────────────────────────────────────────────────────────────
+  const cpuPct = safeFloat(kv('Avg CPU (10 min)') || kv('CPU Avg') || '')
+    || rxN(/Avg CPU[^:\n]*[:\n]?\s*([\d.]+)%/) || 0;
+
+  // ── Disk ─────────────────────────────────────────────────────────────
+  const diskPctRaw   = kv('Disk Used') || kv('Used') || bodyText.match(/Disk Used\s*[:\n]?\s*([\d]+)%/)?.[1] || '0';
+  const diskPct      = safeInt((diskPctRaw.toString().match(/(\d+)/)||[])[1]);
+
+  // ── Crash/stability counters ─────────────────────────────────────────
+  // Scan both regex patterns and the crash summary card numbers
+  function crashCount(patterns) {
+    for (const p of patterns) {
+      const v = rx(p); if (v !== null) { const n = safeInt(v); if (n >= 0) return n; }
+    }
+    return 0;
+  }
+  const kernelPanics = crashCount([
+    /Kernel Panics?\s*\n\s*(\d+)/i,
+    /Panics\(30d\)\s*[:\|]?\s*(\d+)/i,
+    / Panics\s*[:\s]+(\d+)/i
+  ]);
+  const appCrashes   = crashCount([
+    /App Crashes?\s*\n\s*(\d+)/i,
+    /App Crash\s*[:\|]?\s*(\d+)/i
+  ]);
+  const lowMem       = crashCount([
+    /Low Memory Events?\s*\n\s*(\d+)/i,
+    /Low Mem(?:ory)?\s*[:\|]?\s*(\d+)/i
+  ]);
+  const diskErrMac   = crashCount([
+    /Disk (?:I\/O )?Errors?\s*\n\s*(\d+)/i,
+    /Disk Errs?\s*[:\|]?\s*(\d+)/i
+  ]);
+  const memPressure  = safeFloat(kv('Mem Pressure') || kv('Mem Press') || '')
+    || rxN(/Mem Press(?:ure)?[^:\n]*[:\n]?\s*([\d.]+)%/) || 0;
+
+  // ── Fitness score ────────────────────────────────────────────────────
+  let fitnessScore = null;
+  const fsEl = doc.querySelector('[data-fitness-score]');
+  if (fsEl) { const n = parseInt(fsEl.getAttribute('data-fitness-score')); if (!isNaN(n) && n>=0 && n<=100) fitnessScore = n; }
+  if (fitnessScore === null) {
+    const m = bodyText.match(/Fitness Score[:\s\/]*(\d+)\s*\/\s*100/i)
+      || bodyText.match(/(\d{1,3})\s*\n\s*Fitness Score/i)
+      || bodyText.match(/FITNESS\s*\/\s*100[\s\S]{0,20}?(\d{1,3})/i);
+    if (m) { const n = parseInt(m[1]); if (!isNaN(n) && n>=0 && n<=100) fitnessScore = n; }
+  }
+  if (fitnessScore === null) {
+    let s = 100;
+    // RAM total
+    if      (ramTotal > 0 && ramTotal < 8)  s -= 40;
+    else if (ramTotal >= 8 && ramTotal < 15) s -= 10;
+    // CPU
+    if      (cpuPct >= 90) s -= 20; else if (cpuPct >= 70) s -= 10;
+    // Disk space
+    if      (diskPct >= 90) s -= 20; else if (diskPct >= 70) s -= 10;
+    // Memory pressure
+    if      (memPressure >= 80) s -= 10; else if (memPressure >= 60) s -= 5;
+    // Kernel panics — proportional
+    if      (kernelPanics >= 5) s -= 30;
+    else if (kernelPanics >= 2) s -= 20;
+    else if (kernelPanics >= 1) s -= 10;
+    // Disk errors — 1 error is a warning, not a critical failure
+    if      (diskErrMac >= 10) s -= 20;
+    else if (diskErrMac >= 3)  s -= 10;
+    else if (diskErrMac >= 1)  s -= 5;
+    // Low memory events — informational at low counts
+    if      (lowMem >= 5) s -= 10;
+    else if (lowMem >= 2) s -= 5;
+    else if (lowMem >= 1) s -= 3;
+    fitnessScore = Math.max(0, Math.min(100, s));
+  }
+
+  // ── Verdict ──────────────────────────────────────────────────────────
+  let verdict = rx(/\bVerdict\s*[:\n]\s*(PASS|FAIL|NEEDS ATTENTION)/i) || '';
+  if (!verdict) verdict = fitnessScore >= 85 ? 'PASS' : fitnessScore >= 65 ? 'NEEDS ATTENTION' : 'FAIL';
+  verdict = verdict.toUpperCase();
+
+  // ── Battery (macOS ioreg) ─────────────────────────────────────────────
+  let batteryHealthPct = null, batteryRating = isLaptop ? 'Unknown' : 'N/A (Desktop)';
+  let batteryCycles = null, batteryStatus = '—', batteryCharge = null;
+  if (isLaptop) {
+    const bhM = bodyText.match(/(\d{1,3}(?:\.\d)?)\s*%\s*[—\-]\s*(Good|Fair|Poor|Critical)/i)
+      || bodyText.match(/Health\s*\n\s*([\d.]+)%/i)
+      || bodyText.match(/(\d{1,3})\s*%\s*health/i);
+    if (bhM) { const p = parseFloat(bhM[1]); if (!isNaN(p) && p>=0 && p<=100) batteryHealthPct = Math.round(p); }
+    const cycM = bodyText.match(/Cycle Count\s*\n?\s*(\d+)/i);
+    if (cycM) batteryCycles = safeInt(cycM[1]);
+    const chgM = bodyText.match(/(?:Current Charge|Charge)\s*\n?\s*(\d+)%/i);
+    if (chgM) batteryCharge = safeInt(chgM[1]);
+    const condM = bodyText.match(/Condition\s*\n?\s*(\w[\w\s]{0,20})/i);
+    if (condM) batteryStatus = condM[1].trim();
+    else {
+      const bstM = bodyText.match(/(Charging|Discharging|Plugged In|On AC|Full)/i);
+      if (bstM) batteryStatus = bstM[1];
+    }
+    if (batteryHealthPct !== null)
+      batteryRating = batteryHealthPct>=80?'Good':batteryHealthPct>=60?'Fair':batteryHealthPct>=40?'Poor':'Critical';
+  }
+
+  // ── SMART (via smartctl rows in Mac report) ───────────────────────────
+  let smartOverall = 'Unknown', smartFailurePredicted = false;
+  let smartReallocTotal = 0, smartTempMax = null, smartWearMin = null;
+  const smartDrives = [];
+  for (const row of doc.querySelectorAll('table tr')) {
+    try {
+      const cells = Array.from(row.querySelectorAll('td'));
+      if (cells.length < 5) continue;
+      // Mac SMART table columns: Device | Model | Size | Type | Health | Temp | Power-On | Wear
+      const healthText = safeText(cells[4]);
+      if (!/^(Healthy|Warning|Failed|Unknown)$/i.test(healthText)) continue;
+      const health = /failed/i.test(healthText) ? 'Failed' : /warning/i.test(healthText) ? 'Warning' : 'Healthy';
+      const tempRaw = safeText(cells[5]);
+      const temp    = tempRaw && tempRaw !== '—' ? safeInt(tempRaw) || null : null;
+      const powerOn = cells[6] ? safeText(cells[6]) : '—';
+      const wearRaw = cells[7] ? safeText(cells[7]) : '';
+      const wearM   = wearRaw.match(/(\d+)/);
+      const wear    = wearM ? safeInt(wearM[1]) : null;
+      const mdl     = safeText(cells[1]) || safeText(cells[0]) || '—';
+      smartDrives.push({ model: mdl, health, failPred: false, temp, powerOnStr: powerOn, realloc: 0, pending: 0, wearLevel: wear });
+      if (health === 'Failed') smartOverall = 'Failed';
+      else if (health === 'Warning' && smartOverall !== 'Failed') smartOverall = 'Warning';
+      else if (health === 'Healthy' && smartOverall === 'Unknown') smartOverall = 'Healthy';
+      if (temp !== null && temp > 0) smartTempMax = smartTempMax === null ? temp : Math.max(smartTempMax, temp);
+      if (wear !== null) smartWearMin = smartWearMin === null ? wear : Math.max(smartWearMin, wear);
+    } catch(e) { /* skip malformed row */ }
+  }
+  if (smartDrives.length === 0) {
+    if (/Healthy/i.test(bodyText) && !/Failed|Warning/i.test(bodyText)) smartOverall = 'Healthy';
+    else if (/SMART.*Failed|Failed.*SMART/i.test(bodyText)) smartOverall = 'Failed';
+    else if (/SMART.*Warning|Warning.*SMART/i.test(bodyText)) smartOverall = 'Warning';
+  }
+
+  // ── Storage type ──────────────────────────────────────────────────────
+  const stM = bodyText.match(/\b(NVMe|Apple SSD|SATA SSD|HDD)\b/i);
+  const storageType = stM ? stM[1] : 'SSD';
+
+  // ── Drives ───────────────────────────────────────────────────────────
+  const drives = [];
+  try {
+    const dfM = bodyText.match(/Total\s+([\d.]+)\s*\w+[\s\S]{0,60}?Free\s+([\d.]+)\s*(\w+)/i);
+    if (dfM) {
+      const total = safeFloat(dfM[1]);
+      const free  = safeFloat(dfM[2]);
+      const unit  = (dfM[3]||'').toUpperCase();
+      const mult  = unit.startsWith('T') ? 1024 : 1;
+      if (total > 0) drives.push({ drive: 'Macintosh HD', free: free * mult, total: total * mult });
+    }
+  } catch(e) {}
+
+  // ── Processes ────────────────────────────────────────────────────────
+  const processes = [];
+  for (const row of doc.querySelectorAll('table tr')) {
+    try {
+      const cells = row.querySelectorAll('td');
+      if (cells.length < 2) continue;
+      const app = safeText(cells[0]);
+      const st  = safeText(cells[1]);
+      if (app.length > 2 && app.length < 50 && /running|not running|launched|installed/i.test(st))
+        processes.push({ name: app, running: /running|launched/i.test(st) && !/not running/i.test(st) });
+    } catch(e) {}
+  }
+
+  // ── Crash events ─────────────────────────────────────────────────────
+  const crashEvents = [];
+  for (const row of doc.querySelectorAll('table tr')) {
+    try {
+      const cells = row.querySelectorAll('td');
+      if (cells.length < 3) continue;
+      const t = safeText(cells[0]);
+      const c = safeText(cells[1]);
+      const s = safeText(cells[2]);
+      if (t.match(/\d{4}-\d{2}-\d{2}/) && c && c.length < 80)
+        crashEvents.push({ time: t, category: c, source: s, message: (cells[3] ? safeText(cells[3]).substring(0,120) : '') });
+    } catch(e) {}
+  }
+
+  // ── Hardware recommendations ──────────────────────────────────────────
+  const hwRecs = [];
+  if (ramTotal > 0 && ramTotal < 8)   hwRecs.push('RAM: ' + ramTotal + ' GB — below 8 GB minimum');
+  else if (ramTotal >= 8 && ramTotal < 16) hwRecs.push('RAM: ' + ramTotal + ' GB — 16 GB recommended');
+  if (diskPct >= 90)                   hwRecs.push('Disk critically full (' + diskPct + '%) — free space urgently');
+  if (kernelPanics > 0)                hwRecs.push(kernelPanics + ' kernel panic(s) — investigate hardware');
+  if (diskErrMac > 0)                  hwRecs.push(diskErrMac + ' disk I/O error(s) — check drive health');
+  const hwRecStr = hwRecs.length ? hwRecs.join(' | ') : '✅ No upgrades required';
+
+  // ── EOL (Apple Silicon = good, pre-2019 Intel = EOL) ─────────────────
+  const cpuStr        = (cpuLabel + ' ' + bodyText.substring(0, 500)).toUpperCase();
+  const isAppleSilicon = /\bM[1-4]\b|\bAPPLE M[1-4]\b|APPLE SILICON/i.test(cpuStr);
+  const isOldIntelMac  = !isAppleSilicon && /CORE.*I[3579][\s\-]([4-7]\d{3})\b/i.test(cpuStr);
+  const eolCpuBelowGen9 = isOldIntelMac;
+  const isEndOfLife     = eolCpuBelowGen9;
+  const needsRamBelow8  = ramTotal > 0 && ramTotal < 8;
+  const needsStorageFix = smartOverall === 'Failed';
+  const needsBatteryFix = isLaptop && batteryHealthPct !== null && batteryHealthPct < 45;
+  const needsRamUpgrade = ramTotal >= 8 && ramTotal < 14.5;
+  const eolFlags = { cpuBelowGen9: eolCpuBelowGen9, ramBelow8GB: needsRamBelow8, storageFailure: needsStorageFix, batteryBelow45: needsBatteryFix };
+
+  const scoreBucket  = fitnessScore >= 85 ? 'GOOD FOR 2 YEARS' : fitnessScore >= 65 ? 'REVIEW NEEDED' : 'UPGRADE SOON';
+  const twoYearFinal = isEndOfLife ? 'END OF LIFE'
+    : (scoreBucket === 'GOOD FOR 2 YEARS' && (needsRamUpgrade || needsRamBelow8)) ? 'UPGRADE SOON'
+    : scoreBucket;
+
+  return {
+    pcName, os: '🍎 ' + os, osRaw: os, platform: 'macos',
+    ramTotal, ramAvail, ramUsedPct, cpuPct,
+    diskQueue: 0, diskPct,
+    diskLatRead: null,
+    bsods: kernelPanics,       // kernel panics → bsods column
+    shutdowns: 0, lowMem, appHangs: 0,
+    diskErr: diskErrMac, appCrash: appCrashes, memPressure,
+    fitnessScore: Math.min(100, Math.max(0, fitnessScore)),
+    twoYear: twoYearFinal, verdict, drives, processes, crashEvents,
+    uptime, lastBoot, cpu: cpuLabel, model, bios: '—',
+    filename, hwRecStr, storageType,
+    deviceType, isLaptop,
+    smartOverall, smartFailurePredicted, smartReallocTotal,
+    smartTempMax, smartWearMin, smartDrives,
+    batteryHealthPct, batteryRating, batteryCycles, batteryStatus, batteryCharge,
+    eolFlags, isEndOfLife, cpuGenNum: isAppleSilicon ? 99 : null,
+    deviceAgeStr, deviceAgeYears, biosReleaseDate: null, modelIdentifier, deviceReleaseYear,
+    macExtras: { kernelPanics, appCrashes, lowMem, diskErrMac, memPressure, diskPct, isAppleSilicon, cpuCores, serial }
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// WINDOWS REPORT PARSER (original logic, unchanged)
+// ═══════════════════════════════════════════════════════════════════════
+function parseWindowsReport(doc, bodyText, html, filename) {
+  function rx(pat)  { const m = bodyText.match(pat); return m ? m[1].trim() : null; }
+  function rxN(pat) { const v = rx(pat); return v !== null ? parseFloat(v) : null; }
+  function getInfo(label) {
+    const els = Array.from(doc.querySelectorAll('.info-label'));
+    for (const el of els) {
+      if (el.textContent.trim() === label) {
+        const v = el.nextElementSibling || el.parentElement?.querySelector('.info-value');
+        if (v) return v.textContent.trim();
+      }
+    }
+    return null;
+  }
+  function getPerfRow(label) {
+    const tds = Array.from(doc.querySelectorAll('table td'));
+    for (let i = 0; i < tds.length; i++) {
+      if (tds[i].textContent.includes(label) && tds[i+1]) return tds[i+1].textContent.trim();
+    }
+    return null;
+  }
+  function getCrash(label) {
+    // Card layout: <div>[NUMBER]</div><div>[LABEL]</div> — number PRECEDES label in DOM
+    const divs = Array.from(doc.querySelectorAll('div'));
+    for (let i = 0; i < divs.length; i++) {
+      const t = divs[i].textContent.trim();
+      if (t.includes(label) && t.length < 60 && divs[i].children.length === 0) {
+        // Number div is previousElementSibling of label div
+        const prev = divs[i].previousElementSibling;
+        if (prev) {
+          const n = parseInt(prev.textContent.trim());
+          if (!isNaN(n) && n >= 0) return n;
+        }
+        // Fallback: first sibling div in parent that is not the label div
+        const par = divs[i].parentElement;
+        if (par) {
+          const siblings = Array.from(par.querySelectorAll(':scope > div'));
+          for (const c of siblings) {
+            if (c !== divs[i]) { const n = parseInt(c.textContent.trim()); if (!isNaN(n) && n >= 0) return n; }
+          }
+        }
+      }
+    }
+    // Regex fallback — number appears BEFORE label in innerText (card layout)
+    const pats = {
+      'BSODs':      /(\d+)\s*\n\s*BSODs?/i,
+      'Unexpected': /(\d+)\s*\n\s*Unexpected Shutdowns?/i,
+      'Low Memory': /(\d+)\s*\n\s*Low Memory Warnings?/i,
+      'App Hang':   /(\d+)\s*\n\s*App.{0,6}Hangs?/i,
+      'Disk Error': /(\d+)\s*\n\s*Disk Errors?/i,
+      'App Crash':  /(\d+)\s*\n\s*App.{0,6}Crashes?/i
+    };
+    for (const [k,p] of Object.entries(pats)) {
+      if (label.includes(k)) { const m = bodyText.match(p); if (m) return parseInt(m[1]) || 0; }
+    }
+    return 0;
+  }
+
+  // PC Name
+  const title = doc.querySelector('title')?.textContent || '';
+  let pcName = (title.match(/[—-]\s*([A-Z0-9_\-]+)/)||[])[1]?.trim()
+    || rx(/Computer:\s*([A-Z0-9_\-]+)/i)
+    || filename.replace(/_HealthReport.*/,'').replace('.html','').trim();
+
+  // System info
+  const os       = getInfo('Operating System') || rx(/Operating System\s*\n\s*([^\n]+)/) || '—';
+  const cpuLabel = getInfo('CPU') || '—';
+  const model    = getInfo('Manufacturer / Model') || getInfo('Model') || '—';
+  const bios     = getInfo('BIOS Version') || getInfo('BIOS') || '—';
+  const lastBoot = getInfo('Last Boot') || '—';
+  const uptime   = rx(/(\d+d \d+h \d+m)/) || '—';
+
+  // Device age — estimated from BIOS release date (see OrgPC_HealthReport_Enhanced.ps1).
+  // Not an exact purchase date; reflects when the motherboard/chassis firmware was built.
+  const deviceAgeRaw = getInfo('Estimated Device Age') || '';
+  const deviceAgeStr = deviceAgeRaw.replace(/\s*\(from BIOS release date.*\)/i, '').trim() || 'Unknown';
+  const ageYearsMatch = deviceAgeRaw.match(/([\d.]+)\s*yr/);
+  const ageMonthsOnlyMatch = !ageYearsMatch && deviceAgeRaw.match(/^([\d.]+)\s*mo/);
+  const deviceAgeYears = ageYearsMatch ? parseFloat(ageYearsMatch[1]) : (ageMonthsOnlyMatch ? parseFloat(ageMonthsOnlyMatch[1]) / 12 : null);
+  const biosReleaseDateMatch = deviceAgeRaw.match(/(\d{4}-\d{2}-\d{2})/);
+  const biosReleaseDate = biosReleaseDateMatch ? biosReleaseDateMatch[1] : null;
+
+  // RAM
+  const ramRaw   = getInfo('Total RAM') || '';
+  const ramTotal = parseFloat(ramRaw) || rxN(/Total RAM\s*\n?\s*([\d.]+)\s*GB/) || 0;
+  const ramUsedPct = Math.round(parseFloat((ramRaw.match(/([\d.]+)\s*%/)||[])[1]) || 0);
+  const ramUsedGB  = parseFloat((ramRaw.match(/Used:\s*([\d.]+)/)||[])[1]) || 0;
+
+  // Perf
+  const cpuPct    = parseFloat(getPerfRow('CPU Usage'))         || 0;
+  const ramAvailM = parseFloat(getPerfRow('Available RAM'))     || 0;
+  const diskQueue = parseFloat(getPerfRow('Disk Queue Length')) || 0;
+
+  // Crash stats
+  const bsods    = getCrash('BSODs')       || 0;
+  const shutdowns= getCrash('Unexpected')  || 0;
+  const lowMem   = getCrash('Low Memory')  || 0;
+  const appHangs = getCrash('App Hang')    || 0;
+  const diskErr  = getCrash('Disk Error')  || 0;
+  const appCrash = getCrash('App Crash')   || 0;
+
+  // Disk latency
+  const dlm = bodyText.match(/Disk Latency Read.*?(\d+(?:\.\d+)?)\s*ms/i);
+  const diskLatRead = dlm ? parseFloat(dlm[1]) : null;
+
+  // Fitness score — multi-pass extraction, most reliable first
+  let fitnessScore = null;
+
+  // Pass 0: data-fitness-score attribute (injected by PS1 generator — most reliable)
+  const fsEl = doc.querySelector('[data-fitness-score]');
+  if (fsEl) {
+    const n = parseInt(fsEl.getAttribute('data-fitness-score'));
+    if (!isNaN(n) && n >= 0 && n <= 100) fitnessScore = n;
+  }
+
+  // Pass 1: find leaf element with EXACT text "FITNESS SCORE / 100", take previousElementSibling
+  // Structure: <div>[SCORE]</div> <div>FITNESS SCORE / 100</div>
+  if (fitnessScore === null) {
+    const allLeafs = Array.from(doc.querySelectorAll('div,span')).filter(el => el.children.length === 0);
+    for (const el of allLeafs) {
+      if (/^FITNESS SCORE\s*\/\s*100$/i.test(el.textContent.trim())) {
+        const prev = el.previousElementSibling;
+        if (prev && prev.children.length === 0) {
+          const n = parseInt(prev.textContent.trim());
+          if (!isNaN(n) && n >= 0 && n <= 100) { fitnessScore = n; break; }
+        }
+        // Also try parent's first numeric sibling
+        const par = el.parentElement;
+        if (par) {
+          for (const sib of Array.from(par.querySelectorAll(':scope > div, :scope > span'))) {
+            if (sib === el) continue;
+            const n = parseInt(sib.textContent.trim());
+            if (!isNaN(n) && n >= 0 && n <= 100) { fitnessScore = n; break; }
+          }
+        }
+        if (fitnessScore !== null) break;
+      }
+    }
+  }
+
+  // Pass 2: regex — score appears on its own line immediately before "FITNESS SCORE"
+  // Matches: "45\nFITNESS SCORE / 100"  (innerText card layout)
+  if (fitnessScore === null) {
+    const m = bodyText.match(/^(\d{1,3})\s*\nFITNESS SCORE\s*\/\s*100/im);
+    if (m) { const n = parseInt(m[1]); if (n >= 0 && n <= 100) fitnessScore = n; }
+  }
+
+  // Pass 3: looser regex — any \d{1,3} within a few chars of FITNESS SCORE
+  if (fitnessScore === null) {
+    const m = bodyText.match(/(\d{1,3})\s{0,10}FITNESS SCORE/i);
+    if (m) { const n = parseInt(m[1]); if (n >= 0 && n <= 100) fitnessScore = n; }
+  }
+
+  // Pass 3: calculate from hardware data if still missing
+  // Calculate from hardware if still missing
+  if (fitnessScore === null) {
+    let s = 100;
+
+    // RAM — non-replaceable on most devices, biggest viability factor
+    if (ramTotal < 8)                          s -= 40;  // Critically low — major issue
+    else if (ramTotal < 14.5)                  s -= 15;  // Below 16GB target
+
+    // CPU — sustained overload only
+    if (cpuPct >= 90)                          s -= 20;
+    else if (cpuPct >= 70)                     s -= 10;
+
+    // Disk queue — performance issue
+    if (diskQueue >= 2)                        s -= 10;
+
+    // Disk errors — storage is REPLACEABLE hardware, cap penalty at 20
+    // A failing disk needs replacement but doesn't make the whole device end-of-life
+    if (diskErr >= 10)                         s -= 20;  // Severe — replace disk urgently
+    else if (diskErr >= 5)                     s -= 15;  // Significant — replace disk soon
+    else if (diskErr > 0)                      s -= 10;  // Present — monitor and plan
+
+    fitnessScore = Math.max(0, Math.min(100, s));
+  }
+
+  // Verdict
+  let verdict = '—';
+  const vm = bodyText.match(/Overall Health:\s*(PASS|FAIL|NEEDS ATTENTION)/i);
+  if (vm) verdict = vm[1].toUpperCase();
+  if (verdict === '—') {
+    if (fitnessScore >= 85) verdict = 'PASS';
+    else if (fitnessScore >= 40) verdict = 'NEEDS ATTENTION';
+    else verdict = 'FAIL';
+  }
+
+  // Storage type
+  const sm = bodyText.match(/Storage[^:]*?(HDD|SATA\s*SSD|NVMe|PCIe)/i) || bodyText.match(/(HDD|SATA\s*SSD|NVMe|PCIe)/i);
+  const storageType = sm ? sm[1].trim() : 'Unknown';
+
+  // HW Recommendations
+  const hwRecs = [];
+  if (ramTotal > 0 && ramTotal < 14.5) hwRecs.push('RAM: 16 GB minimum required (current: ' + ramTotal + ' GB)');
+  if (diskErr > 0) {
+    if (storageType.includes('HDD')) hwRecs.push('CRITICAL: ' + diskErr + ' disk error(s) on HDD — Replace with SATA SSD → NVMe');
+    else if (storageType.includes('SATA')) hwRecs.push('CRITICAL: ' + diskErr + ' disk error(s) on SATA SSD — Replace with NVMe');
+    else hwRecs.push('CRITICAL: ' + diskErr + ' disk error(s) on ' + storageType + ' — Replace immediately');
+  } else if (diskQueue >= 2 && storageType.includes('HDD')) {
+    hwRecs.push('SLOW: HDD high queue — Upgrade: HDD → SATA SSD → NVMe');
+  }
+  if (ramTotal >= 14.5 && ramAvailM <= 1) hwRecs.push('RAM: Critically low under load — optimise apps');
+  const hwRecStr = hwRecs.length > 0 ? hwRecs.join(' | ') : '✅ No upgrades required';
+
+  // Drives — parse the Storage table directly (Drive | Total | Free | Usage columns)
+  // rather than regex-matching flattened text, since column order/spacing varies by report version.
+  const drives = [];
+  for (const tbl of doc.querySelectorAll('table')) {
+    const headerRow = tbl.querySelector('tr');
+    if (!headerRow) continue;
+    const headers = Array.from(headerRow.querySelectorAll('th')).map(th => th.textContent.trim().toLowerCase());
+    if (!(headers.includes('drive') && headers.includes('total') && headers.includes('free'))) continue;
+    const driveIdx = headers.indexOf('drive');
+    const totalIdx = headers.indexOf('total');
+    const freeIdx  = headers.indexOf('free');
+    const rows = Array.from(tbl.querySelectorAll('tr')).slice(1); // skip header row
+    for (const row of rows) {
+      const cells = row.querySelectorAll('td');
+      if (!cells.length) continue;
+      const driveLabel = (cells[driveIdx]?.textContent || '').trim();
+      const totalVal = parseFloat((cells[totalIdx]?.textContent || '').match(/[\d.]+/)?.[0]);
+      const freeVal  = parseFloat((cells[freeIdx]?.textContent || '').match(/[\d.]+/)?.[0]);
+      if (driveLabel && !isNaN(totalVal) && !isNaN(freeVal)) {
+        drives.push({ drive: driveLabel, free: freeVal, total: totalVal });
+      }
+    }
+  }
+  // Fallback: older report format wrote "C: 42.4 GB free / 231.06 GB" as flat text
+  if (drives.length === 0) {
+    for (const m of bodyText.matchAll(/([A-Z]:)\s+([\d.]+)\s*GB\s+free\s*\/\s*([\d.]+)\s*GB/g)) {
+      drives.push({ drive: m[1], free: parseFloat(m[2]), total: parseFloat(m[3]) });
+    }
+  }
+
+  // Processes
+  const processes = [];
+  const known = ['Outlook','Edge','Chrome','FACTENG','NAV','ERP','Dynamics','OneDrive','Kaspersky','Word','Excel','Teams','Acrobat','FACT'];
+  for (const row of doc.querySelectorAll('table tr')) {
+    const cells = row.querySelectorAll('td');
+    if (cells.length >= 2) {
+      const app = cells[0].textContent.trim();
+      const st  = cells[1].textContent.trim();
+      if (known.some(k => app.includes(k))) {
+        processes.push({ name: app, running: st.toLowerCase().includes('running') && !st.toLowerCase().includes('not') });
+      }
+    }
+  }
+
+  // Crash events
+  const crashEvents = [];
+  for (const row of doc.querySelectorAll('table tr')) {
+    const cells = row.querySelectorAll('td');
+    if (cells.length >= 3) {
+      const t = cells[0].textContent.trim();
+      const c = cells[1].textContent.trim();
+      const s = cells[2].textContent.trim();
+      if (t.match(/\d{4}-\d{2}-\d{2}/) && c && c.length < 60) {
+        crashEvents.push({ time: t, category: c, source: s, message: (cells[3]?.textContent||'').substring(0,120) });
+      }
+    }
+  }
+
+  // ── Device Type (Laptop vs Desktop) ──────────────────────────────────────
+  // Layer 1: Device Type badge from the report's System Info section
+  let deviceType = 'UNKNOWN';
+  let isLaptop = false;
+  const dtInfo = getInfo('Device Type') || '';
+  if (dtInfo.toUpperCase().includes('LAPTOP')) { deviceType = 'LAPTOP'; isLaptop = true; }
+  else if (dtInfo.toUpperCase().includes('DESKTOP')) { deviceType = 'DESKTOP'; isLaptop = false; }
+  else {
+    // Layer 2: nomenclature from PC name
+    if (/^LAP[-_]/i.test(pcName)) { deviceType = 'LAPTOP'; isLaptop = true; }
+    else if (/^PC[-_]/i.test(pcName)) { deviceType = 'DESKTOP'; isLaptop = false; }
+    else {
+      // Layer 3: search for battery section content as proxy
+      const batSectionNA = bodyText.includes('Not Applicable — Desktop Device') || bodyText.includes('NOT APPLICABLE');
+      const batSectionOK = bodyText.includes('Battery Health') && !batSectionNA && bodyText.match(/\d+%\s*health/i);
+      if (batSectionNA) { deviceType = 'DESKTOP'; isLaptop = false; }
+      else if (batSectionOK) { deviceType = 'LAPTOP'; isLaptop = true; }
+    }
+  }
+
+  // ── SMART Drive Health ────────────────────────────────────────────────────
+  // Parse all drives from the SMART table
+  const smartDrives = [];
+  let smartOverall = 'Healthy';   // fleet-level: worst across drives
+  let smartFailurePredicted = false;
+  let smartReallocTotal = 0;
+  let smartTempMax = null;
+  let smartWearMin = null;         // lowest (most worn) SSD wear level
+
+  // Try to find the SMART table rows — look for rows with health + failure + temp columns
+  const allRows = Array.from(doc.querySelectorAll('table tr'));
+  for (const row of allRows) {
+    const cells = Array.from(row.querySelectorAll('td'));
+    if (cells.length < 4) continue;
+    const c0 = cells[0].textContent.trim();   // Drive model/serial
+    const c1 = cells[1]?.textContent.trim();  // Health
+    const c2 = cells[2]?.textContent.trim();  // Failure Predicted
+
+    // Identify SMART rows: cell[0] has a model name + serial structure, cell[1] has health word
+    if (!c1) continue;
+    const isHealthCell = /^(Healthy|Warning|Failed|Unknown)$/i.test(c1);
+    if (!isHealthCell) continue;
+
+    const health = /failed/i.test(c1) ? 'Failed' : /warning/i.test(c1) ? 'Warning' : 'Healthy';
+    const failPred = /yes/i.test(c2 || '');
+    const tempMatch = cells[3]?.textContent.match(/(\d+)°C/);
+    const temp = tempMatch ? parseInt(tempMatch[1]) : null;
+    const powerOnStr = cells[4]?.textContent.trim() || '—';
+    const reallocText = cells[5]?.textContent || '';
+    const realloc = parseInt(reallocText.replace(/[^\d]/g,'')) || 0;
+    const pendingText = cells[6]?.textContent || '';
+    const pending = parseInt(pendingText.replace(/[^\d]/g,'')) || 0;
+    const wearText = cells[8]?.textContent || '';
+    const wearMatch = wearText.match(/(\d+)%/);
+    const wearLevel = wearMatch ? parseInt(wearMatch[1]) : null;
+
+    smartDrives.push({ model: c0.split('\n')[0].trim(), health, failPred, temp, powerOnStr, realloc, pending, wearLevel });
+
+    if (health === 'Failed') smartOverall = 'Failed';
+    else if (health === 'Warning' && smartOverall === 'Healthy') smartOverall = 'Warning';
+    if (failPred) smartFailurePredicted = true;
+    smartReallocTotal += realloc + pending;
+    if (temp !== null) smartTempMax = smartTempMax === null ? temp : Math.max(smartTempMax, temp);
+    if (wearLevel !== null) smartWearMin = smartWearMin === null ? wearLevel : Math.max(smartWearMin, wearLevel);
+  }
+  // Fallback from text if SMART table not parsed
+  if (smartDrives.length === 0) {
+    if (/failure predicted.*yes/i.test(bodyText)) { smartOverall = 'Failed'; smartFailurePredicted = true; }
+    else if (/reallocated.*sectors.*[1-9]/i.test(bodyText) || /pending.*sectors.*[1-9]/i.test(bodyText)) { smartOverall = 'Warning'; }
+    else if (/smart.*healthy/i.test(bodyText)) { smartOverall = 'Healthy'; }
+    else { smartOverall = 'Unknown'; }
+  }
+
+  // ── Battery Health ────────────────────────────────────────────────────────
+  let batteryHealthPct = null;
+  let batteryRating    = 'N/A';
+  let batteryCycles    = null;
+  let batteryStatus    = 'N/A';
+  let batteryCharge    = null;
+
+  if (!isLaptop) {
+    batteryRating = 'N/A (Desktop)';
+  } else {
+    // Try to parse battery health % from health bar or text
+    const batPctMatch = bodyText.match(/(\d{1,3})%\s*health/i)
+      || bodyText.match(/Health\s*\(Wear\s*%\)[^\d]*(\d{1,3})%/i)
+      || bodyText.match(/HealthPct[^\d]*(\d{1,3})/i);
+    if (batPctMatch) {
+      const pct = parseInt(batPctMatch[1]);
+      if (pct >= 0 && pct <= 100) { batteryHealthPct = pct; }
+    }
+    // Cycle count
+    const cycMatch = bodyText.match(/Cycle Count\s*[:\-]?\s*(\d+)/i);
+    if (cycMatch) batteryCycles = parseInt(cycMatch[1]);
+    // Current charge
+    const chgMatch = bodyText.match(/Current Charge\s*[:\-]?\s*(\d+)%/i);
+    if (chgMatch) batteryCharge = parseInt(chgMatch[1]);
+    // Status text
+    const batStatMatch = bodyText.match(/(Charging|Discharging|Fully Charged|On AC Power|Critical|Low|Partially Charged)/i);
+    if (batStatMatch) batteryStatus = batStatMatch[1];
+    // Derive rating
+    if (batteryHealthPct !== null) {
+      if (batteryHealthPct >= 80) batteryRating = 'Good';
+      else if (batteryHealthPct >= 60) batteryRating = 'Fair';
+      else if (batteryHealthPct >= 40) batteryRating = 'Poor';
+      else batteryRating = 'Critical';
+    } else if (bodyText.includes('Battery Not Detected') || bodyText.includes('not detected by WMI')) {
+      batteryRating = 'Not Detected';
+    } else {
+      batteryRating = 'Unknown';
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════
+  // ── END OF LIFE CHECKLIST — 4 criteria (any ONE triggers EOL) ──
+  // ── Placed here so smartOverall, batteryHealthPct, isLaptop etc.
+  // ── are all fully initialised before we reference them.
+  // ══════════════════════════════════════════════════════════════════
+
+  // EOL Criterion 1: CPU below 9th Generation
+  const cpuStr = (cpuLabel || '').toUpperCase();
+  const intelGenMatch = cpuStr.match(/I[3579]-(\d{4,5})/);
+  let cpuGenNum = null;
+  if (intelGenMatch) {
+    const modelNum = intelGenMatch[1];
+    if (modelNum.length === 5) {
+      // 5-digit: e.g. 12500 → gen 12, 13700 → gen 13
+      cpuGenNum = parseInt(modelNum.substring(0, 2));
+    } else {
+      // 4-digit Intel naming:
+      //   8xxx / 9xxx       → gen 8/9  (first digit)
+      //   1035 / 1135 / 1235 / 1335 → gen 10/11/12/13 (first digit=1, second digit=decade offset)
+      const first = parseInt(modelNum[0]);
+      if (first === 1) {
+        // 1Xnn format: X is the sub-generation digit (0=10th,1=11th,2=12th,3=13th,4=14th)
+        cpuGenNum = 10 + parseInt(modelNum[1]);
+      } else {
+        // 2xxx–9xxx: first digit IS the generation
+        cpuGenNum = first;
+      }
+    }
+  }
+  const amdGenMatch = cpuStr.match(/RYZEN\s*[359]\s+(\d{4})/);
+  let amdGenNum = null;
+  if (amdGenMatch) amdGenNum = parseInt(amdGenMatch[1].substring(0,1));
+
+  const eolCpuBelowGen9 = (cpuGenNum !== null && cpuGenNum < 9) ||
+                           (amdGenMatch && amdGenNum !== null && amdGenNum < 3) ||
+                           (!intelGenMatch && !amdGenMatch && /\b(CORE2|PENTIUM|CELERON|ATOM|i[3579]-[0-6]\d{3})\b/i.test(cpuStr));
+
+  // EOL Criterion 2: RAM below 8 GB
+  const eolRamBelow8GB = ramTotal > 0 && ramTotal < 8;
+
+  // EOL Criterion 3: Storage failure (SMART Failed or failure predicted)
+  const eolStorageFailure = smartOverall === 'Failed' || smartFailurePredicted;
+
+  // EOL Criterion 4: Laptop battery health below 45%
+  const eolBatteryBelow45 = isLaptop && batteryHealthPct !== null && batteryHealthPct < 45;
+
+  // ── EOL: ONLY CPU below 9th gen triggers End of Life (cannot be fixed by hardware swap)
+  const isEndOfLife = eolCpuBelowGen9;
+
+  // ── Fixable hardware issues — shown in checklist but do NOT override fitness-based 2-Year rating
+  const needsRamBelow8        = ramTotal > 0 && ramTotal < 8;       // needs RAM upgrade/replacement
+  const needsStorageFix       = smartOverall === 'Failed' || smartFailurePredicted; // needs new drive
+  const needsBatteryFix       = isLaptop && batteryHealthPct !== null && batteryHealthPct < 45; // needs battery swap
+
+  // ── RAM 8–15 GB: still flagged as Upgrade Required (separate from EOL)
+  const needsRamUpgrade       = ramTotal >= 8 && ramTotal < 14.5;
+
+  const eolFlags = {
+    cpuBelowGen9:   eolCpuBelowGen9,   // EOL trigger
+    ramBelow8GB:    needsRamBelow8,     // upgrade/replace flag only
+    storageFailure: needsStorageFix,    // upgrade/replace flag only
+    batteryBelow45: needsBatteryFix,    // upgrade/replace flag only (laptops only)
+  };
+
+  // 2-Year rating
+  // Priority: EOL > fitness-score bucket, then hardware-specific upgrade flags are OVERLAID
+  // A device can be "UPGRADE SOON" (low score) AND "UPGRADE REQUIRED (RAM)" simultaneously.
+  // The twoYear field captures the primary fitness-score verdict; specific upgrade flags
+  // (RAM, storage, battery) are shown separately in the checklist and recommendations.
+  // Exception: if RAM is the ONLY problem (score is good) surface it as UPGRADE REQUIRED so it's visible.
+  let twoYear;
+  if (isEndOfLife) {
+    twoYear = 'END OF LIFE';
+  } else {
+    // Score-based rating. RAM/storage/battery upgrade needs are shown in the
+    // EOL checklist and action items — NOT as a separate fitness bucket.
+    // If score is Good but RAM needs upgrade, drop to UPGRADE SOON so the
+    // device doesn't appear falsely healthy in the distribution.
+    const scoreBucket = fitnessScore >= 85 ? 'GOOD FOR 2 YEARS' : fitnessScore >= 65 ? 'REVIEW NEEDED' : 'UPGRADE SOON';
+    if (scoreBucket === 'GOOD FOR 2 YEARS' && (needsRamUpgrade || needsRamBelow8)) {
+      twoYear = 'UPGRADE SOON';   // RAM issue keeps it out of the "healthy" bucket
+    } else {
+      twoYear = scoreBucket;
+    }
+  }
+
+  return {
+    pcName, os, ramTotal, ramAvail: ramAvailM || Math.max(0, ramTotal - ramUsedGB),
+    ramUsedPct, cpuPct, diskQueue, diskLatRead, bsods, shutdowns, lowMem, appHangs,
+    diskErr, appCrash, fitnessScore: Math.min(100, Math.max(0, fitnessScore)),
+    twoYear, verdict, drives, processes, crashEvents, uptime, lastBoot,
+    cpu: cpuLabel, model, bios, filename, hwRecStr, storageType,
+    deviceType, isLaptop,
+    smartOverall, smartFailurePredicted, smartReallocTotal,
+    smartTempMax, smartWearMin, smartDrives,
+    batteryHealthPct, batteryRating, batteryCycles, batteryStatus, batteryCharge,
+    eolFlags, isEndOfLife, cpuGenNum,
+    deviceAgeStr, deviceAgeYears, biosReleaseDate,
+    platform: 'windows', macExtras: null
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// SIDEBAR
+// ═══════════════════════════════════════════════════════════════════════
+function renderSidebar() {
+  const list  = document.getElementById('deviceList');
+  const title = document.getElementById('devListTitle');
+  const btns  = document.getElementById('actionBtns');
+  title.style.display = devices.length ? '' : 'none';
+  btns.style.display  = devices.length ? '' : 'none';
+  list.innerHTML = devices.map((d,i) => {
+    const bc = d.verdict === 'PASS' ? 'bp' : d.verdict === 'FAIL' ? 'bf' : 'bw';
+    const vt = d.verdict === 'PASS' ? 'P' : d.verdict === 'FAIL' ? 'F' : 'A';
+    const plIcon = d.platform === 'macos' ? '🍎' : '🪟';
+    return `<button class="device-chip" onclick="showDevice(${i})">
+      <div><div class="chip-name">${plIcon} ${d.pcName}</div><div class="chip-sub">${d.model||''}</div></div>
+      <span class="chip-badge ${bc}">${vt}</span>
+    </button>`;
+  }).join('');
+  if (fleetVisible) showFleet();
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// VIEWS
+// ═══════════════════════════════════════════════════════════════════════
+function showEmpty() {
+  document.getElementById('emptyState').style.display = '';
+  document.getElementById('fleetView').style.display  = 'none';
+  document.getElementById('deviceDetail').style.display = 'none';
+  fleetVisible = false;
+}
+function showFleet() {
+  fleetVisible = true;
+  document.getElementById('emptyState').style.display  = 'none';
+  document.getElementById('fleetView').style.display   = '';
+  document.getElementById('deviceDetail').style.display = 'none';
+  // Scroll back to top of main content
+  document.querySelector('.main') ? document.querySelector('.main').scrollTop = 0 : window.scrollTo(0,0);
+  // Update browser history so browser Back button works
+  // Use replaceState when already on fleet (e.g. back from device) to avoid double entries
+  const cur = history.state?.view;
+  if (cur === 'device') {
+    // coming back from device — history.back() already handled by popstate;
+    // but if called directly (back-btn click), push fleet state
+    history.pushState({ view: 'fleet' }, '', '');
+  } else if (cur !== 'fleet') {
+    // first compile or empty→fleet: replace so back goes out of the report
+    history.replaceState({ view: 'fleet' }, '', '');
+  }
+  buildFleetReport();
+}
+function showDevice(i, pushHistory) {
+  fleetVisible = false;
+  document.getElementById('emptyState').style.display   = 'none';
+  document.getElementById('fleetView').style.display    = 'none';
+  document.getElementById('deviceDetail').style.display = '';
+  document.querySelector('.main') ? document.querySelector('.main').scrollTop = 0 : window.scrollTo(0,0);
+  document.querySelectorAll('.device-chip').forEach((c,ci) => c.classList.toggle('active', ci === i));
+  // Only push history when navigating forward (not when restoring via popstate)
+  if (pushHistory !== false) {
+    history.pushState({ view: 'device', idx: i }, '', '');
+  }
+  buildDeviceDetail(devices[i]);
+}
+// Handle browser Back/Forward buttons
+window.addEventListener('popstate', function(e) {
+  if (!e.state) { showEmpty(); return; }
+  if (e.state.view === 'fleet') {
+    fleetVisible = true;
+    document.getElementById('emptyState').style.display  = 'none';
+    document.getElementById('fleetView').style.display   = '';
+    document.getElementById('deviceDetail').style.display = 'none';
+    buildFleetReport();
+  } else if (e.state.view === 'device') {
+    showDevice(e.state.idx, false);  // false = don't push another history entry
+  } else {
+    showEmpty();
+  }
+});
+// Escape key returns to fleet view from device detail
+window.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && document.getElementById('deviceDetail').style.display !== 'none') {
+    showFleet();
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════
+// FLEET REPORT
+// ═══════════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════════
+// DEVICE ACTION CLASSIFICATION — Replace / Repair / Upgrade / Healthy
+// Single shared rule set applied to every device (Windows PC, Windows
+// Laptop, and macOS) so the live app and exported report always agree.
+// ═══════════════════════════════════════════════════════════════════════
+function classifyDeviceAction(d) {
+  // Helper: max disk usage % across all drives (storage SPACE, not RAM)
+  let maxDiskUsagePct = null;
+  if (Array.isArray(d.drives) && d.drives.length) {
+    for (const dr of d.drives) {
+      if (dr.total > 0) {
+        const pct = ((dr.total - dr.free) / dr.total) * 100;
+        if (maxDiskUsagePct === null || pct > maxDiskUsagePct) maxDiskUsagePct = pct;
+      }
+    }
+  }
+  // macOS reports a single disk % directly (d.macExtras.diskPct / no drives array)
+  if (maxDiskUsagePct === null && d.macExtras && typeof d.macExtras.diskPct === 'number') {
+    maxDiskUsagePct = d.macExtras.diskPct;
+  }
+
+  // CPU end-of-life floor differs by form factor:
+  //   Desktop/PC  : below 9th Gen Intel (or below Ryzen 3000-series)
+  //   Laptop      : below 10th Gen Intel (or below Ryzen 3000-series)
+  //   MacBook     : Intel Mac (anything not Apple Silicon M1+)
+  const isMac = d.platform === 'macos';
+  let cpuEOL = false;
+  if (isMac) {
+    cpuEOL = !!(d.eolFlags && d.eolFlags.cpuBelowGen9); // isOldIntelMac — below M1
+  } else if (d.cpuGenNum !== null && d.cpuGenNum !== undefined) {
+    cpuEOL = d.isLaptop ? d.cpuGenNum < 10 : d.cpuGenNum < 9;
+  } else {
+    cpuEOL = !!(d.eolFlags && d.eolFlags.cpuBelowGen9); // fallback when generation couldn't be parsed
+  }
+
+  // RAM ≥85% utilised: completely ignored for MacBooks (unified memory architecture
+  // behaves differently from Windows RAM — not a comparable signal). For Windows
+  // PCs/laptops, RAM pressure alone is normal and does NOT warrant Replace — it only
+  // counts as a Replace-tier signal when paired with an already-EOL CPU (a genuinely
+  // old, maxed-out machine). A healthy-CPU device with high RAM usage is flagged at
+  // the lighter Upgrade tier instead ("RAM headroom tight, consider upgrade").
+  const ramHighUsage          = !isMac && d.ramUsedPct >= 85;
+  const ramCriticalReplaceTier = ramHighUsage && cpuEOL;
+  const ramCriticalUpgradeTier = ramHighUsage && !cpuEOL;
+  const diskSmartCritical = d.smartOverall === 'Failed' || d.smartFailurePredicted;
+  const diskErrorsHigh    = !diskSmartCritical && (d.diskErr || 0) > 5;
+  const highTemp          = d.smartTempMax !== null && d.smartTempMax > 55;
+  const diskErrorsLow     = !diskSmartCritical && !diskErrorsHigh && (d.diskErr || 0) >= 1 && (d.diskErr || 0) <= 5;
+  // App crashes intentionally excluded from classification — not component-specific
+  // (OS/software-layer signal, doesn't map to a hardware fix). Still shown as
+  // informational data in device detail panels and exports.
+  // Storage type below NVMe (HDD/SATA) only matters if the drive is actually
+  // struggling under load — measured by disk queue depth (≥2 is the standard
+  // "disk is a bottleneck" threshold). An HDD sitting idle with a healthy queue
+  // is not a performance problem worth flagging. macOS reports no disk queue
+  // metric, so this check doesn't apply there — Apple SSD is already NVMe-class.
+  const storageTypeStr    = (d.storageType || '').toUpperCase();
+  const isOldStorageType  = storageTypeStr.includes('HDD') || (storageTypeStr.includes('SATA') && !storageTypeStr.includes('NVME'));
+  const diskQueueElevated = !isMac && (d.diskQueue || 0) >= 2;
+  const slowStorageType   = isOldStorageType && diskQueueElevated;
+  const storageSpaceLow   = maxDiskUsagePct !== null && maxDiskUsagePct >= 90;
+  const batteryCritical   = d.isLaptop && (d.batteryRating === 'Critical' || d.batteryRating === 'Poor');
+
+  // Stacking rule: 2+ simultaneous component-FAILURE signals escalate to REPLACE.
+  // Genuine hardware-failure/performance indicators count here: disk errors,
+  // critical battery, RAM-critical-with-EOL-CPU, and an old-type drive that is
+  // ALSO showing an elevated queue (real evidence it's struggling, not just a
+  // label). Storage SPACE (≥90% full) is still excluded — that's solvable by
+  // freeing up space, not a sign of failing/struggling hardware.
+  const stackable = [ramCriticalReplaceTier, diskErrorsLow, batteryCritical, slowStorageType];
+  const stackCount = stackable.filter(Boolean).length;
+  const stacked = stackCount >= 2;
+
+  const replaceTriggers = [];
+  if (cpuEOL)                  replaceTriggers.push('CPU end-of-life');
+  if (ramCriticalReplaceTier)  replaceTriggers.push('RAM ≥85% utilised (CPU also EOL)');
+  if (diskSmartCritical)       replaceTriggers.push('SMART failure/predicted');
+  if (diskErrorsHigh)          replaceTriggers.push('Disk errors >5');
+  if (highTemp)                replaceTriggers.push('Drive temp >55°C');
+
+  const repairTriggers = [];
+  if (diskErrorsLow)   repairTriggers.push('Disk errors (1-5)');
+  if (batteryCritical) repairTriggers.push('Battery Critical/Poor');
+
+  const upgradeTriggers = [];
+  if (slowStorageType)         upgradeTriggers.push('Storage type below NVMe with elevated disk queue');
+  if (storageSpaceLow)         upgradeTriggers.push('Storage space ≥90% full');
+  if (ramCriticalUpgradeTier)  upgradeTriggers.push('RAM ≥85% utilised — headroom tight, consider upgrade');
+
+  let category, triggers, isCriticalStack = false;
+  if (replaceTriggers.length || stacked) {
+    category = 'REPLACE';
+    const stackedLabels = [];
+    if (stacked) {
+      if (ramCriticalReplaceTier) stackedLabels.push('RAM ≥85% utilised (CPU also EOL)');
+      if (diskErrorsLow)          stackedLabels.push('Disk errors (1-5)');
+      if (batteryCritical)        stackedLabels.push('Battery Critical/Poor');
+      if (slowStorageType)        stackedLabels.push('Storage type below NVMe with elevated disk queue');
+    }
+    triggers = Array.from(new Set([...replaceTriggers, ...(stacked ? stackedLabels : [])]));
+    isCriticalStack = stacked && !replaceTriggers.length; // escalated purely by stacking, not a single severe issue
+  } else if (repairTriggers.length) {
+    category = 'REPAIR';
+    triggers = repairTriggers;
+  } else if (upgradeTriggers.length) {
+    category = 'UPGRADE';
+    triggers = upgradeTriggers;
+  } else {
+    category = 'HEALTHY';
+    triggers = [];
+  }
+
+  return {
+    category, triggers, isCriticalStack,
+    flags: { cpuEOL, ramCriticalReplaceTier, ramCriticalUpgradeTier, diskSmartCritical, diskErrorsHigh, highTemp, diskErrorsLow, slowStorageType, storageSpaceLow, batteryCritical },
+    maxDiskUsagePct
+  };
+}
+
+function buildFleetReport() {
+  // Normalise fields — old-format reports won't have SMART/battery/deviceType fields
+  devices.forEach(d => {
+    d.smartOverall        = d.smartOverall        || 'Unknown';
+    d.smartFailurePredicted = d.smartFailurePredicted || false;
+    d.smartReallocTotal   = d.smartReallocTotal   || 0;
+    d.smartTempMax        = d.smartTempMax        !== undefined ? d.smartTempMax : null;
+    d.smartWearMin        = d.smartWearMin        !== undefined ? d.smartWearMin : null;
+    d.smartDrives         = d.smartDrives         || [];
+    d.isLaptop            = d.isLaptop            || false;
+    d.deviceType          = d.deviceType          || 'UNKNOWN';
+    d.batteryRating       = d.batteryRating       || (d.isLaptop ? 'Unknown' : 'N/A (Desktop)');
+    d.batteryHealthPct    = d.batteryHealthPct    !== undefined ? d.batteryHealthPct : null;
+    d.batteryCycles       = d.batteryCycles       !== undefined ? d.batteryCycles : null;
+    d.batteryStatus       = d.batteryStatus       || '—';
+    d.batteryCharge       = d.batteryCharge       !== undefined ? d.batteryCharge : null;
+    d.eolFlags            = d.eolFlags            || { cpuBelowGen9: false, ramBelow8GB: false, storageFailure: false, batteryBelow45: false };
+    d.isEndOfLife         = d.isEndOfLife         || false;
+    d.deviceAgeStr        = d.deviceAgeStr        || 'Unknown';
+    d.deviceAgeYears      = d.deviceAgeYears      !== undefined ? d.deviceAgeYears : null;
+    // NEW: unified action classification (Replace / Repair / Upgrade / Healthy)
+    const cls = classifyDeviceAction(d);
+    d.actionCategory   = cls.category;
+    d.actionTriggers   = cls.triggers;
+    d.isCriticalStack  = cls.isCriticalStack;
+    d.actionFlags      = cls.flags;
+    d.maxDiskUsagePct  = cls.maxDiskUsagePct;
+  });
+  const total    = devices.length;
+  const pass     = devices.filter(d => d.verdict === 'PASS').length;
+  const fail     = devices.filter(d => d.verdict === 'FAIL').length;
+  const attn     = devices.filter(d => d.verdict === 'NEEDS ATTENTION').length;
+  const scored   = devices.filter(d => d.fitnessScore !== null);
+  const avgScore = scored.length ? Math.round(scored.reduce((s,d) => s + d.fitnessScore, 0) / scored.length) : null;
+  // Action category counts — Replace / Repair / Upgrade / Healthy
+  const catReplace = devices.filter(d => d.actionCategory === 'REPLACE').length;
+  const catRepair  = devices.filter(d => d.actionCategory === 'REPAIR').length;
+  const catUpgrade = devices.filter(d => d.actionCategory === 'UPGRADE').length;
+  const catHealthy = devices.filter(d => d.actionCategory === 'HEALTHY').length;
+  const criticalStackCount = devices.filter(d => d.isCriticalStack).length;
+  // Device-type counts — Laptop / Desktop(PC) / MacBook
+  const macbookCount = devices.filter(d => d.platform === 'macos').length;
+  const laptopCount  = devices.filter(d => d.isLaptop && d.platform !== 'macos').length;
+  const desktopCount = devices.filter(d => !d.isLaptop && d.platform !== 'macos' && d.deviceType !== 'UNKNOWN').length;
+  // Platform counts (still used by detail filters)
+  const macCount     = devices.filter(d => d.platform === 'macos').length;
+  const winCount     = devices.filter(d => d.platform !== 'macos').length;
+
+  document.getElementById('fleetSub').textContent = `${total} device${total !== 1 ? 's' : ''} · ${winCount > 0 ? winCount + ' Windows' : ''} ${winCount > 0 && macCount > 0 ? '·' : ''} ${macCount > 0 ? macCount + ' macOS' : ''} · Generated ${new Date().toLocaleString()}`;
+
+  // KPI FILTER STATE
+  window._kpiFilters = [
+    null,                                          // 0 Total
+    d => d.verdict === 'PASS',                     // 1 PASS
+    d => d.verdict === 'NEEDS ATTENTION',          // 2 Attention
+    d => d.verdict === 'FAIL',                     // 3 FAIL
+    null,                                          // 4 (retired)
+    null,                                          // 5 (retired)
+    null,                                          // 6 Avg Score (no filter)
+    null,                                          // 7 (retired)
+    null,                                          // 8 (retired)
+    null,                                          // 9 (retired)
+    null,                                          // 10 (retired)
+    d => d.actionCategory === 'REPLACE',           // 11 Replace
+    d => d.actionCategory === 'REPAIR',            // 12 Repair
+    d => d.actionCategory === 'UPGRADE',           // 13 Upgrade
+    d => d.actionCategory === 'HEALTHY',           // 14 Healthy
+    null,                                          // 15 (retired)
+    d => d.isLaptop && d.platform !== 'macos',     // 16 Laptops only
+    d => !d.isLaptop && d.platform !== 'macos',    // 17 Desktops/PC only
+    d => d.platform === 'macos',                   // 18 MacBooks only
+    d => d.platform !== 'macos',                   // 19 Windows only
+    d => !!d.isCriticalStack,                      // 20 Critical (stacked issues)
+  ];
+
+  const kpiDefs = [
+    { v: total,    l: 'Total Devices',         c: 'var(--accent)', fi: 0 },
+    { v: catReplace, l: '❌ Needs Replacement', c: catReplace>0?'#c0392b':'var(--green)', fi: 11 },
+    { v: catRepair,  l: '🔧 Needs Repair',      c: catRepair>0?'var(--red)':'var(--green)', fi: 12 },
+    { v: catUpgrade, l: '⬆️ Needs Upgrade',     c: catUpgrade>0?'var(--amber)':'var(--green)', fi: 13 },
+    { v: catHealthy, l: '✅ Healthy',           c: 'var(--green)', fi: 14 },
+    { v: avgScore !== null ? avgScore+'/100' : '—', l: 'Avg Fitness Score', c: avgScore>=70?'var(--green)':avgScore>=50?'var(--amber)':'var(--red)', fi: 6 },
+    { v: laptopCount + ' / ' + desktopCount + ' / ' + macbookCount,  l: 'Laptops / Desktops / MacBooks', c: 'var(--accent)', fi: 0 },
+  ];
+  if (criticalStackCount > 0) {
+    kpiDefs.push({ v: criticalStackCount, l: '⚠️ Critical — Multiple Issues', c: '#c0392b', fi: 20,
+      sub: 'Stacked issues escalated to Replace' });
+  }
+  document.getElementById('kpiGrid').innerHTML = kpiDefs.map(k => {
+    return `<div class="kpi-card" data-fi="${k.fi}" style="cursor:${k.fi!==0&&k.fi!==6?'pointer':'default'};transition:transform .15s,box-shadow .15s" onmouseenter="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,.12)'" onmouseleave="this.style.transform='';this.style.boxShadow=''" onclick="applyKpiFilter(${k.fi})">
+      <div class="kpi-val" style="color:${k.c}">${k.v}</div>
+      <div class="kpi-label">${k.l}</div>
+      ${k.sub ? `<div style="font-size:10px;color:var(--muted);margin-top:2px">${k.sub}</div>` : ''}
+      ${k.fi!==0&&k.fi!==6?'<div style="font-size:10px;color:var(--muted);margin-top:3px">&#9660; click to filter</div>':''}
+    </div>`;
+  }).join('');
+
+  document.getElementById('deviceTableBody').innerHTML = devices.map((d, i) => {
+    const rc = d.verdict === 'FAIL' ? 'row-fail' : d.verdict === 'NEEDS ATTENTION' ? 'row-warn' : '';
+    const vb = d.verdict === 'PASS' ? 'badge-pass' : d.verdict === 'FAIL' ? 'badge-fail' : 'badge-warn';
+    const fb = d.twoYear === 'GOOD FOR 2 YEARS' ? 'badge-fit' : d.twoYear === 'REVIEW NEEDED' ? 'badge-margin' : d.twoYear === 'UPGRADE SOON' ? 'badge-upgrade' : 'badge-replace';
+    const scc = d.fitnessScore >= 85 ? 'var(--green)' : d.fitnessScore >= 65 ? 'var(--amber)' : 'var(--red)';
+    const cc = d.cpuPct >= 90 ? 'var(--red)' : d.cpuPct >= 70 ? 'var(--amber)' : 'var(--green)';
+    const dc = d.diskErr > 0 ? 'var(--red)' : 'var(--muted)';
+    const pc = d.bsods   > 0 ? 'var(--red)' : 'var(--muted)';
+    const lc = d.lowMem  > 0 ? 'var(--amber)': 'var(--muted)';
+    // Device type badge
+    const dtBadge = d.platform === 'macos'
+      ? `<span class="badge badge-laptop">🍎 MacBook</span>`
+      : d.isLaptop
+        ? `<span class="badge badge-laptop">💻 Laptop</span>`
+        : `<span class="badge badge-desktop">🖥️ Desktop</span>`;
+    // SMART badge
+    const smBadgeClass = d.smartFailurePredicted || d.smartOverall==='Failed' ? 'badge-smart-fail'
+      : d.smartOverall==='Warning' ? 'badge-smart-warn'
+      : d.smartOverall==='Healthy' ? 'badge-smart-ok' : 'badge-smart-na';
+    const smLabel = d.smartFailurePredicted ? '⚠️ Fail Pred.' : d.smartOverall==='Failed' ? '❌ Failed'
+      : d.smartOverall==='Warning' ? '⚠️ Warning' : d.smartOverall==='Healthy' ? '✓ Healthy' : '— Unknown';
+    const smBadge = `<span class="badge ${smBadgeClass}">${smLabel}</span>`;
+    // Battery badge
+    let batBadge;
+    if (!d.isLaptop) {
+      batBadge = `<span class="badge badge-bat-na" style="font-size:10px">🖥️ N/A</span>`;
+    } else {
+      const batClass = d.batteryRating==='Good' ? 'badge-bat-good' : d.batteryRating==='Fair' ? 'badge-bat-fair'
+        : d.batteryRating==='Poor'||d.batteryRating==='Critical' ? 'badge-bat-poor' : 'badge-bat-na';
+      const batLabel = d.batteryHealthPct !== null ? `🔋 ${d.batteryHealthPct}% — ${d.batteryRating}` : `🔋 ${d.batteryRating}`;
+      batBadge = `<span class="badge ${batClass}">${batLabel}</span>`;
+    }
+    const plBadge = d.platform === 'macos'
+      ? `<span class="badge badge-macos" style="font-size:10px">🍎 macOS</span>`
+      : `<span class="badge badge-windows" style="font-size:10px">🪟 Windows</span>`;
+    // Column 4 (Disk Queue): show disk % for macOS, disk queue for Windows
+    const col4val = d.platform === 'macos'
+      ? `<span style="font-family:'DM Mono',monospace;color:${(d.diskPct||0)>=90?'var(--red)':(d.diskPct||0)>=70?'var(--amber)':'var(--muted)'}">${d.diskPct||0}% full</span>`
+      : `<span style="font-family:'DM Mono',monospace">${d.diskQueue}</span>`;
+    // Column 6 (Power Outages / Kernel Panics)
+    const col6label = d.platform === 'macos' ? 'Panics' : '';
+    const actionBadgeClass = d.actionCategory === 'REPLACE' ? 'badge-replace' : d.actionCategory === 'REPAIR' ? 'badge-upgrade' : d.actionCategory === 'UPGRADE' ? 'badge-margin' : 'badge-fit';
+    const actionIcon = d.actionCategory === 'REPLACE' ? '❌' : d.actionCategory === 'REPAIR' ? '🔧' : d.actionCategory === 'UPGRADE' ? '⬆️' : '✅';
+    const actionTitle = (d.actionTriggers && d.actionTriggers.length) ? d.actionTriggers.join(', ') : 'No issues detected';
+    const ageOld = d.deviceAgeYears !== null && d.deviceAgeYears !== undefined && d.deviceAgeYears >= 5;
+    const ageColor = ageOld ? 'var(--red)' : (d.deviceAgeYears !== null && d.deviceAgeYears >= 3) ? 'var(--amber)' : 'var(--muted)';
+    const ageCell = d.deviceAgeYears !== null && d.deviceAgeYears !== undefined
+      ? `<span style="font-family:'DM Mono',monospace;font-weight:700;color:${ageColor}">${d.deviceAgeYears.toFixed(1)} yr</span>${ageOld ? '<br><span class="badge badge-fail" style="font-size:9px">⏳ 5+ yrs</span>' : ''}`
+      : `<span style="color:var(--muted)">${d.deviceAgeStr||'Unknown'}</span>`;
+    return `<tr class="${rc}" data-idx="${i}" data-pc="${d.pcName}" data-age="${d.deviceAgeYears !== null && d.deviceAgeYears !== undefined ? d.deviceAgeYears : ''}" data-os="${d.os||''}" data-ram="${d.ramTotal}" data-cpu="${d.cpuPct}" data-dq="${d.diskQueue}" data-disk="${d.diskErr}" data-bsod="${d.bsods}" data-lowmem="${d.lowMem}" data-score="${d.fitnessScore||0}" data-twoyear="${d.twoYear||''}" data-verdict="${d.verdict||''}" data-devtype="${d.deviceType||''}" data-smart="${d.smartOverall||''}" data-bat="${d.batteryRating||''}" data-action="${d.actionCategory||''}">
+      <td onclick="showDevice(${i})"><b>${d.pcName}</b><br><span style="color:var(--muted);font-size:11px">${d.model||''}</span><br>${plBadge}</td>
+      <td onclick="showDevice(${i})">${ageCell}</td>
+      <td onclick="showDevice(${i})" style="font-size:11px;color:var(--muted)">${(d.os||'').replace('Microsoft ','').substring(0,32)}</td>
+      <td onclick="showDevice(${i})">${d.ramTotal > 0 ? d.ramTotal + 'GB' : '—'}<br><span style="color:var(--muted);font-size:11px">${d.ramUsedPct||0}% used</span></td>
+      <td onclick="showDevice(${i})"><div class="mini-bar-wrap"><div class="mini-bar"><div class="mini-bar-fill" style="width:${Math.min(d.cpuPct,100)}%;background:${cc}"></div></div><span style="font-family:'DM Mono',monospace;font-size:12px;color:${cc}">${d.cpuPct}%</span></div></td>
+      <td onclick="showDevice(${i})">${col4val}</td>
+      <td onclick="showDevice(${i})" style="font-family:'DM Mono',monospace;font-weight:700;color:${dc}">${d.diskErr||0}</td>
+      <td onclick="showDevice(${i})" style="font-family:'DM Mono',monospace;color:${pc}">${d.bsods||0}${col6label ? '<br><span style="font-size:10px;color:var(--muted)">'+col6label+'</span>' : ''}</td>
+      <td onclick="showDevice(${i})" style="font-family:'DM Mono',monospace;color:${lc}">${d.lowMem||0}</td>
+      <td onclick="showDevice(${i})">${dtBadge}</td>
+      <td onclick="showDevice(${i})">${smBadge}</td>
+      <td onclick="showDevice(${i})">${batBadge}</td>
+      <td onclick="showDevice(${i})"><div class="score-pill" style="color:${scc};border-color:${scc}">${d.fitnessScore}</div></td>
+      <td onclick="showDevice(${i})"><span class="badge ${fb}">${(d.twoYear||'—').replace(' — ','<br>')}</span></td>
+      <td onclick="showDevice(${i})" title="${actionTitle}"><span class="badge ${actionBadgeClass}">${actionIcon} ${d.actionCategory||'—'}${d.isCriticalStack?' ⚠️':''}</span></td>
+      <td onclick="showDevice(${i})"><span class="badge ${vb}">${d.verdict}</span></td>
+      <td onclick="showDevice(${i})" style="color:var(--accent);font-size:18px;cursor:pointer">›</td>
+    </tr>`;
+  }).join('');
+
+  // ── Devices with Error Types — grouped by action category ────────────────
+  const replaceDevs = devices.filter(d => d.actionCategory === 'REPLACE');
+  const repairDevs  = devices.filter(d => d.actionCategory === 'REPAIR');
+  const upgradeDevs = devices.filter(d => d.actionCategory === 'UPGRADE');
+
+  function deviceLine(d) {
+    const stack = d.isCriticalStack ? ' <span style="font-size:10px;font-weight:700;background:#c0392b;color:#fff;padding:2px 6px;border-radius:8px;margin-left:4px">⚠️ CRITICAL — MULTIPLE ISSUES</span>' : '';
+    return `<b>${d.pcName}</b>${stack} — ${(d.actionTriggers||[]).join(', ') || 'No issues detected'}`;
+  }
+
+  const recs = [];
+  if (replaceDevs.length) {
+    recs.push({ cls:'red', icon:'❌', title:`Needs Replacement — ${replaceDevs.length} Device(s)`,
+      body: `Cannot be resolved by repair or upgrade alone — procure replacements.<br>` + replaceDevs.map(deviceLine).join('<br>') });
+  }
+  if (repairDevs.length) {
+    recs.push({ cls:'', icon:'🔧', title:`Needs Repair — ${repairDevs.length} Device(s)`,
+      body: `Component-level fix required — device otherwise viable.<br>` + repairDevs.map(deviceLine).join('<br>') });
+  }
+  if (upgradeDevs.length) {
+    recs.push({ cls:'', icon:'⬆️', title:`Needs Upgrade — ${upgradeDevs.length} Device(s)`,
+      body: `Performance headroom issue — device otherwise viable.<br>` + upgradeDevs.map(deviceLine).join('<br>') });
+  }
+  if (!recs.length) recs.push({ cls:'green', icon:'✅', title:'Endpoints Are in Good Health',
+    body:'All devices within acceptable thresholds — SMART health, battery, RAM, and storage all healthy. Schedule re-evaluation in 3 months.' });
+  document.getElementById('recommendations').innerHTML = recs.map(r =>
+    `<div class="rec-box ${r.cls}"><div class="rec-title">${r.icon} ${r.title}</div><div class="rec-body">${r.body}</div></div>`
+  ).join('');
+
+  // ── Component Replacement & Upgrade Plan — grouped by PART, not by device ─
+  // First build a per-device map of {component -> action}, then derive both
+  // the per-component groups below and the "multiple components" view from
+  // the same source so the two sections never disagree with each other.
+  const compIcons = { CPU: '🧠', RAM: '💾', Storage: '🗄️', Battery: '🔋' };
+  const deviceComponentMap = devices.map(d => {
+    const fl = d.actionFlags || {};
+    const parts = {};
+    if (fl.cpuEOL) parts.CPU = 'Replace';
+    if (fl.ramCriticalReplaceTier) parts.RAM = 'Replace';
+    else if (fl.ramCriticalUpgradeTier) parts.RAM = 'Upgrade';
+    if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.slowStorageType) parts.Storage = 'Replace';
+    else if (fl.diskErrorsLow || fl.storageSpaceLow) parts.Storage = 'Upgrade';
+    if (fl.batteryCritical) parts.Battery = 'Repair';
+    return { device: d, parts };
+  });
+
+  const compGroups = {
+    cpu:     { label: 'CPU',           icon: compIcons.CPU,     replace: [], upgrade: [] },
+    ram:     { label: 'RAM',           icon: compIcons.RAM,     replace: [], upgrade: [] },
+    storage: { label: 'Storage Drive', icon: compIcons.Storage, replace: [], upgrade: [] },
+    battery: { label: 'Battery',       icon: compIcons.Battery, replace: [], upgrade: [] },
+  };
+  deviceComponentMap.forEach(({ device, parts }) => {
+    if (parts.CPU === 'Replace') compGroups.cpu.replace.push(device.pcName);
+    if (parts.RAM === 'Replace') compGroups.ram.replace.push(device.pcName);
+    else if (parts.RAM === 'Upgrade') compGroups.ram.upgrade.push(device.pcName);
+    if (parts.Storage === 'Replace') compGroups.storage.replace.push(device.pcName);
+    else if (parts.Storage === 'Upgrade') compGroups.storage.upgrade.push(device.pcName);
+    if (parts.Battery === 'Repair') compGroups.battery.upgrade.push(device.pcName);
+  });
+
+  const compCards = Object.values(compGroups)
+    .filter(g => g.replace.length || g.upgrade.length)
+    .map(g => {
+      const replaceList = g.replace.length ? `<div style="margin-top:6px"><b style="color:var(--red)">❌ Replace (${g.replace.length}):</b> ${g.replace.join(', ')}</div>` : '';
+      const upgradeList = g.upgrade.length ? `<div style="margin-top:6px"><b style="color:var(--amber)">🔧 Repair/Upgrade (${g.upgrade.length}):</b> ${g.upgrade.join(', ')}</div>` : '';
+      return `<div class="rec-box"><div class="rec-title">${g.icon} ${g.label} — ${g.replace.length + g.upgrade.length} device(s) affected</div><div class="rec-body">${replaceList}${upgradeList}</div></div>`;
+    });
+  document.getElementById('componentPlan').innerHTML = compCards.length
+    ? compCards.join('')
+    : `<div class="rec-box green"><div class="rec-title">✅ No Component-Level Issues</div><div class="rec-body">No CPU, RAM, storage, or battery issues detected across the fleet.</div></div>`;
+
+  // ── Multiple Components Needing Work — devices with 2+ affected parts ────
+  // Distinct from the "critical stack" flag (which is about classification
+  // severity): this counts how many DIFFERENT components need attention on
+  // the same device, regardless of whether that pushed it to Replace overall.
+  const multiCompDevices = deviceComponentMap
+    .filter(({ parts }) => Object.keys(parts).length >= 2)
+    .sort((a, b) => Object.keys(b.parts).length - Object.keys(a.parts).length);
+
+  const multiCompHtml = multiCompDevices.length
+    ? multiCompDevices.map(({ device, parts }) => {
+        const partList = Object.entries(parts).map(([comp, action]) => {
+          const color = action === 'Replace' ? 'var(--red)' : action === 'Repair' ? 'var(--amber)' : 'var(--amber)';
+          return `<span style="display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700;background:${color}15;color:${color};border:1px solid ${color}">${compIcons[comp]} ${comp}: ${action}</span>`;
+        }).join('');
+        const catBadge = device.actionCategory === 'REPLACE' ? '❌ REPLACE' : device.actionCategory === 'REPAIR' ? '🔧 REPAIR' : '⬆️ UPGRADE';
+        return `<div class="rec-box red"><div class="rec-title">${device.pcName} <span style="font-size:11px;font-weight:600;color:var(--muted)">— ${Object.keys(parts).length} components affected · Overall: ${catBadge}</span></div><div class="rec-body">${partList}</div></div>`;
+      }).join('')
+    : `<div class="rec-box green"><div class="rec-title">✅ No Devices With Multiple Component Issues</div><div class="rec-body">Every flagged device has at most one component needing work.</div></div>`;
+  const multiCompEl = document.getElementById('multiComponentPlan');
+  if (multiCompEl) multiCompEl.innerHTML = multiCompHtml;
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// DETAIL HELPERS — extracted from template literals to avoid nested backtick errors
+// ═══════════════════════════════════════════════════════════════════════
+function buildBatteryCard(d) {
+  if (!d.isLaptop) {
+    return '<div class="detail-card" style="margin-bottom:20px;background:var(--surface2)">'
+      + '<div style="display:flex;align-items:center;gap:14px;padding:10px 0">'
+      + '<div style="font-size:32px">🖥️</div>'
+      + '<div><div style="font-weight:700;color:var(--muted);font-size:13px">N/A — Desktop Device</div>'
+      + '<div style="font-size:12px;color:var(--muted);margin-top:3px">Battery health check is not applicable for desktop computers.</div></div>'
+      + '<div style="margin-left:auto"><span class="badge badge-bat-na">NOT APPLICABLE</span></div>'
+      + '</div></div>';
+  }
+  const br = d.batteryRating || 'Unknown';
+  const bg = (br==='Critical'||br==='Poor') ? '#fff5f5' : br==='Fair' ? '#fffaf0' : 'var(--surface2)';
+  const hc = (br==='Critical'||br==='Poor') ? 'var(--red)' : br==='Fair' ? 'var(--amber)' : 'var(--accent)';
+  const vc = br==='Good' ? 'var(--green)' : br==='Fair' ? 'var(--amber)' : 'var(--red)';
+  const title = br==='Good' ? '✓ Battery in Good Health'
+    : br==='Fair' ? '⚠️ Battery Degrading — Plan Replacement'
+    : br==='Poor' ? '🔴 Battery Poor — Replace Soon'
+    : br==='Critical' ? '❌ Battery Critical — Replace Immediately'
+    : br==='Not Detected' ? '⚠️ Battery Not Detected by WMI'
+    : '— Battery Data Not Available';
+  const assessment = br==='Good' ? 'No action needed — review in 12 months'
+    : br==='Fair' ? 'Replace within 6–12 months'
+    : br==='Poor' ? 'Replace within 3 months'
+    : br==='Critical' ? 'Replace immediately — risk of sudden shutdown'
+    : br==='Not Detected' ? 'Run powercfg /batteryreport manually' : '—';
+  const healthBar = d.batteryHealthPct !== null
+    ? '<div style="display:flex;align-items:center;gap:8px">'
+      + '<div style="background:var(--border);border-radius:4px;height:12px;width:80px">'
+      + '<div style="background:' + vc + ';width:' + Math.min(d.batteryHealthPct,100) + '%;height:100%;border-radius:4px"></div></div>'
+      + '<span style="font-weight:700;color:' + vc + '">' + d.batteryHealthPct + '%</span></div>'
+    : '<span style="color:var(--muted)">' + br + '</span>';
+  return '<div class="detail-card" style="margin-bottom:20px;background:' + bg + '">'
+    + '<h4 style="color:' + hc + '">' + title + '</h4>'
+    + '<div class="detail-row"><span class="detail-key">Health</span><span class="detail-val">' + healthBar + '</span></div>'
+    + '<div class="detail-row"><span class="detail-key">Current Status</span><span class="detail-val">' + (d.batteryStatus||'—') + '</span></div>'
+    + '<div class="detail-row"><span class="detail-key">Current Charge</span><span class="detail-val">' + (d.batteryCharge !== null ? d.batteryCharge + '%' : '—') + '</span></div>'
+    + '<div class="detail-row"><span class="detail-key">Cycle Count</span><span class="detail-val">' + (d.batteryCycles !== null ? d.batteryCycles : '—') + '</span></div>'
+    + '<div class="detail-row"><span class="detail-key">Assessment</span><span class="detail-val" style="font-size:11px;color:' + vc + '">' + assessment + '</span></div>'
+    + '</div>';
+}
+
+function buildSmartDriveRows(drives) {
+  if (!drives || drives.length === 0) return '';
+  const rows = drives.map(s => {
+    const hc = s.health==='Failed'?'#e74c3c':s.health==='Warning'?'#e67e22':'#27ae60';
+    const tc = (s.temp!==null&&s.temp>55)?'#e74c3c':(s.temp!==null&&s.temp>45)?'#e67e22':'#27ae60';
+    const wc = (s.wearLevel!==null&&s.wearLevel>=90)?'#e74c3c':(s.wearLevel!==null&&s.wearLevel>=70)?'#e67e22':'#27ae60';
+    return '<tr>'
+      + '<td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (s.model||'—') + '</td>'
+      + '<td style="color:' + hc + ';font-weight:700">' + (s.health||'—') + '</td>'
+      + '<td style="color:' + (s.failPred?'#e74c3c':'#27ae60') + ';font-weight:700">' + (s.failPred?'⚠️ YES':'No') + '</td>'
+      + '<td style="color:' + tc + '">' + (s.temp!==null?s.temp+'°C':'—') + '</td>'
+      + '<td style="color:' + (s.realloc>0?'#e74c3c':'#27ae60') + '">' + (s.realloc>0?s.realloc+' ⚠️':'0 ✓') + '</td>'
+      + '<td style="color:' + (s.pending>0?'#e74c3c':'#27ae60') + '">' + (s.pending>0?s.pending+' ⚠️':'0 ✓') + '</td>'
+      + '<td style="color:var(--muted)">' + (s.powerOnStr||'—') + '</td>'
+      + '<td style="color:' + wc + '">' + (s.wearLevel!==null?s.wearLevel+'% worn':'—') + '</td>'
+      + '</tr>';
+  }).join('');
+  return '<div style="margin-top:10px;font-size:11px;font-weight:700;color:var(--accent);margin-bottom:4px">Per-Drive Detail</div>'
+    + '<table class="smart-mini-table">'
+    + '<tr><th>Drive</th><th>Health</th><th>Fail Pred.</th><th>Temp</th><th>Realloc</th><th>Pending</th><th>Power-On</th><th>SSD Wear</th></tr>'
+    + rows + '</table>';
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// DEVICE DETAIL
+// ═══════════════════════════════════════════════════════════════════════
+function buildDeviceDetail(d) {
+  // ── Null-safe defaults for old-format reports that predate SMART/battery fields ──
+  d.smartOverall        = d.smartOverall        || 'Unknown';
+  d.smartFailurePredicted = d.smartFailurePredicted || false;
+  d.smartReallocTotal   = d.smartReallocTotal   || 0;
+  d.smartTempMax        = d.smartTempMax        !== undefined ? d.smartTempMax : null;
+  d.smartWearMin        = d.smartWearMin        !== undefined ? d.smartWearMin : null;
+  d.smartDrives         = d.smartDrives         || [];
+  d.batteryRating       = d.batteryRating       || (d.isLaptop ? 'Unknown' : 'N/A (Desktop)');
+  d.batteryHealthPct    = d.batteryHealthPct    !== undefined ? d.batteryHealthPct : null;
+  d.batteryCycles       = d.batteryCycles       !== undefined ? d.batteryCycles : null;
+  d.batteryStatus       = d.batteryStatus       || '—';
+  d.batteryCharge       = d.batteryCharge       !== undefined ? d.batteryCharge : null;
+  d.deviceType          = d.deviceType          || (d.isLaptop ? 'LAPTOP' : 'DESKTOP');
+  d.isLaptop            = d.isLaptop            || false;
+  const sc = d.fitnessScore >= 85 ? 'var(--green)' : d.fitnessScore >= 65 ? 'var(--amber)' : 'var(--red)';
+  const vc = d.verdict === 'PASS' ? 'var(--green)' : d.verdict === 'FAIL' ? 'var(--red)' : 'var(--amber)';
+  const driveHtml = (d.drives||[]).map(dr => {
+    const used = dr.total > 0 ? Math.round((dr.total - dr.free) / dr.total * 100) : 0;
+    const dc   = used >= 90 ? 'var(--red)' : used >= 75 ? 'var(--amber)' : 'var(--green)';
+    return `<div class="detail-row"><span class="detail-key">${dr.drive}</span><span class="detail-val"><span style="font-size:11px;color:var(--muted)">${dr.free}GB free / ${dr.total}GB</span><div class="mini-bar-wrap" style="justify-content:flex-end"><div class="mini-bar"><div class="mini-bar-fill" style="width:${used}%;background:${dc}"></div></div><span style="color:${dc};font-size:11px">${used}%</span></div></span></div>`;
+  }).join('');
+  const procHtml = (d.processes||[]).length === 0 ? '<p style="color:var(--muted)">No process data</p>'
+    : (d.processes||[]).map(p => `<div class="proc-card" style="border-color:${p.running?'var(--green)':'var(--border)'}"><span style="color:${p.running?'var(--green)':'var(--muted)'}">●</span> ${p.name} <span style="font-size:11px;color:${p.running?'var(--green)':'var(--muted)'}">${p.running?'Running':'Not Running'}</span></div>`).join('');
+  const crashHtml = (d.crashEvents||[]).length === 0
+    ? `<tr><td colspan="3" style="text-align:center;color:var(--green);padding:16px">✓ No crash events</td></tr>`
+    : (d.crashEvents||[]).slice(0,30).map(e => {
+        const ec = e.category.includes('BSOD')||e.category.includes('SHUTDOWN') ? 'var(--red)' : e.category.includes('MEMORY')||e.category.includes('HANG') ? 'var(--amber)' : 'var(--muted)';
+        return `<tr><td style="color:var(--muted);font-family:'DM Mono',monospace;font-size:11px">${e.time}</td><td style="color:${ec};font-size:11px;font-weight:700">${e.category.includes('SHUTDOWN')?'POWER OUTAGE CRASH':e.category}</td><td style="color:var(--muted);font-size:11px">${e.source||'—'}</td></tr>`;
+      }).join('');
+
+  document.getElementById('detailContent').innerHTML = `
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:24px;flex-wrap:wrap;gap:16px">
+      <div>
+        <div style="font-size:26px;font-weight:800;color:var(--accent)">${d.pcName}</div>
+        <div style="color:var(--muted);font-size:13px;margin-top:4px">${d.model||''}</div>
+        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+          ${d.isLaptop ? '<span class="badge badge-laptop">&#x1F4BB; Laptop</span>' : '<span class="badge badge-desktop">&#x1F5A5;&#xFE0F; Desktop</span>'}
+          ${d.deviceAgeYears !== null && d.deviceAgeYears !== undefined ? `<span class="badge ${d.deviceAgeYears>=5?'badge-fail':d.deviceAgeYears>=3?'badge-warn':'badge-pass'}">⏳ Age: ${d.deviceAgeYears.toFixed(1)} yr${d.deviceAgeYears>=5?' — Aging hardware':''}</span>` : ''}
+          <span class="badge ${d.smartFailurePredicted||d.smartOverall==='Failed'?'badge-smart-fail':d.smartOverall==='Warning'?'badge-smart-warn':d.smartOverall==='Healthy'?'badge-smart-ok':'badge-smart-na'}">${d.smartFailurePredicted?'⚠️ SMART: Fail Predicted':d.smartOverall==='Failed'?'❌ SMART: Failed':d.smartOverall==='Warning'?'⚠️ SMART: Warning':d.smartOverall==='Healthy'?'✓ SMART: Healthy':'— SMART: Unknown'}</span>
+          ${d.isLaptop && d.batteryRating !== 'N/A (Desktop)' ? '<span class="badge ' + (d.batteryRating==='Good'?'badge-bat-good':d.batteryRating==='Fair'?'badge-bat-fair':d.batteryRating==='Poor'||d.batteryRating==='Critical'?'badge-bat-poor':'badge-bat-na') + '">🔋 Battery: ' + (d.batteryHealthPct !== null ? d.batteryHealthPct+'% — ' : '') + d.batteryRating + '</span>' : ''}
+        </div>
+      </div>
+      <div style="text-align:right">
+        <div style="font-size:46px;font-weight:900;color:${sc};font-family:'DM Mono',monospace;line-height:1">${d.fitnessScore}</div>
+        <div style="font-size:10px;color:var(--muted);letter-spacing:1px">FITNESS / 100</div>
+        <div style="font-size:18px;font-weight:800;color:${vc};margin-top:4px">${d.verdict}</div>
+        <div style="font-size:12px;color:var(--muted)">${d.twoYear}</div>
+      </div>
+    </div>
+    <div class="detail-grid">
+      <div class="detail-card"><h4>System Information</h4>
+        <div class="detail-row"><span class="detail-key">Operating System</span><span class="detail-val" style="font-size:11px">${d.os||'—'}</span></div>
+        <div class="detail-row"><span class="detail-key">CPU</span><span class="detail-val" style="font-size:11px">${d.cpu||'—'}</span></div>
+        <div class="detail-row"><span class="detail-key">Total RAM</span><span class="detail-val">${d.ramTotal > 0 ? d.ramTotal + ' GB' : '—'}</span></div>
+        <div class="detail-row"><span class="detail-key">Storage Type</span><span class="detail-val">${d.storageType||'—'}</span></div>
+        <div class="detail-row"><span class="detail-key">Estimated Device Age</span><span class="detail-val" style="font-size:11px" title="Estimate from ${d.platform==='macos' ? 'model identifier release year' : 'BIOS release date'} — not an exact purchase date">${d.deviceAgeYears !== null && d.deviceAgeYears !== undefined ? `<b style="color:${d.deviceAgeYears>=5?'var(--red)':d.deviceAgeYears>=3?'var(--amber)':'var(--green)'}">${d.deviceAgeStr}${d.deviceAgeYears>=5?' ⏳ (5+ yrs)':''}</b>` : (d.deviceAgeStr||'Unknown')}</span></div>
+        <div class="detail-row"><span class="detail-key">Last Boot</span><span class="detail-val" style="font-size:11px">${d.lastBoot||'—'}</span></div>
+        <div class="detail-row"><span class="detail-key">Uptime</span><span class="detail-val">${d.uptime||'—'}</span></div>
+        <div class="detail-row"><span class="detail-key">BIOS</span><span class="detail-val" style="font-size:11px">${d.bios||'—'}</span></div>
+        ${driveHtml}
+      </div>
+      <div class="detail-card"><h4>Live Performance Metrics</h4>
+        <div class="detail-row"><span class="detail-key">CPU Usage</span><span class="detail-val" style="color:${d.cpuPct>=90?'var(--red)':d.cpuPct>=70?'var(--amber)':'var(--green)'};font-weight:700">${d.cpuPct||0}%</span></div>
+        <div class="detail-row"><span class="detail-key">RAM Used</span><span class="detail-val">${d.ramUsedPct||0}%</span></div>
+        ${d.platform==='macos'
+          ? `<div class="detail-row"><span class="detail-key">Disk Full</span><span class="detail-val" style="color:${(d.diskPct||0)>=90?'var(--red)':(d.diskPct||0)>=70?'var(--amber)':'var(--green)'};font-weight:700">${d.diskPct||0}%</span></div>
+             <div class="detail-row"><span class="detail-key">Memory Pressure</span><span class="detail-val" style="color:${(d.memPressure||0)>=80?'var(--red)':(d.memPressure||0)>=50?'var(--amber)':'var(--green)'}">${d.memPressure||0}%</span></div>
+             <div class="detail-row"><span class="detail-key">Kernel Panics (30d)</span><span class="detail-val" style="color:${d.bsods>0?'var(--red)':'var(--green)'};font-weight:700">${d.bsods||0}</span></div>
+             <div class="detail-row"><span class="detail-key">App Crashes (30d)</span><span class="detail-val" style="color:${(d.appCrash||0)>0?'var(--amber)':'var(--green)'}">${d.appCrash||0}</span></div>`
+          : `<div class="detail-row"><span class="detail-key">Disk Queue</span><span class="detail-val" style="color:${d.diskQueue>=2?'var(--red)':d.diskQueue>=1?'var(--amber)':'var(--green)'}">${d.diskQueue||0}</span></div>
+             <div class="detail-row"><span class="detail-key">Power Outage Crashes (30d)</span><span class="detail-val" style="color:${d.bsods>0?'var(--red)':'var(--green)'};font-weight:${d.bsods>0?700:400}">${d.bsods||0}${d.bsods>0 && !d.isLaptop ? ' <span style="font-size:10px;background:#e74c3c;color:white;padding:2px 6px;border-radius:4px;margin-left:4px">⚡ CHECK UPS</span>' : d.bsods>0 ? ' <span style="font-size:10px;background:#e67e22;color:white;padding:2px 6px;border-radius:4px;margin-left:4px">Check charger/battery</span>' : ''}</span></div>
+             <div class="detail-row"><span class="detail-key">App Hangs (30d)</span><span class="detail-val" style="color:${d.appHangs>0?'var(--amber)':'var(--green)'}">${d.appHangs||0}</span></div>`
+        }
+        <div class="detail-row"><span class="detail-key">Disk Errors (30d)</span><span class="detail-val" style="color:${d.diskErr>0?'var(--red)':'var(--green)'};font-weight:700">${d.diskErr > 0 ? d.diskErr + ' errors — ACTION REQUIRED' : '✓ None'}</span></div>
+        <div class="detail-row"><span class="detail-key">Low Memory Events (30d)</span><span class="detail-val" style="color:${d.lowMem>0?'var(--amber)':'var(--green)'}">${d.lowMem||0}</span></div>
+      </div>
+    </div>
+    <div style="background:${(d.actionCategory==='HEALTHY')?'#d4edda':'#fff3cd'};border:1px solid ${(d.actionCategory==='HEALTHY')?'#28a745':'#ffc107'};border-radius:8px;padding:12px 16px;margin-bottom:20px;font-size:12px;line-height:1.6">
+      <b>Action Required:</b> ${(d.actionTriggers && d.actionTriggers.length) ? d.actionTriggers.join(' | ') : '✅ No upgrades required'}
+    </div>
+
+    <!-- DEVICE ACTION CLASSIFICATION CARD -->
+    ${(function() {
+      const cat = d.actionCategory || 'HEALTHY';
+      const flags = d.actionFlags || {};
+      const triggers = d.actionTriggers || [];
+      const cpuGenLabel = d.platform === 'macos'
+        ? (d.macExtras && d.macExtras.isAppleSilicon ? 'Apple Silicon (M-series)' : 'Intel Mac')
+        : ((d.cpuGenNum !== null && d.cpuGenNum !== undefined) ? d.cpuGenNum + 'th Gen' : 'Unknown Gen');
+      const cpuFloorLabel = d.platform === 'macos' ? 'below M1' : (d.isLaptop ? 'below 10th Gen' : 'below 9th Gen');
+
+      const catColor = cat === 'REPLACE' ? '#e74c3c' : cat === 'REPAIR' ? '#e67e22' : cat === 'UPGRADE' ? '#d9822b' : '#27ae60';
+      const catBg    = cat === 'REPLACE' ? '#fff5f5' : cat === 'REPAIR' ? '#fffaf0' : cat === 'UPGRADE' ? '#fffaf0' : '#f0faf4';
+      const catIcon  = cat === 'REPLACE' ? '❌' : cat === 'REPAIR' ? '🔧' : cat === 'UPGRADE' ? '⬆️' : '✅';
+      const catMsg   = cat === 'REPLACE'
+          ? (d.isCriticalStack ? '⚠️ CRITICAL — Multiple issues stacked. Replacement recommended over piecemeal repair.' : '❌ REPLACE — Device should be replaced, not repaired.')
+        : cat === 'REPAIR'  ? '🔧 REPAIR — Component-level fix needed; device otherwise viable.'
+        : cat === 'UPGRADE' ? '⬆️ UPGRADE — Performance headroom issue; device otherwise viable.'
+        : '✅ HEALTHY — No action required.';
+
+      // Each possible signal, rendered as pass/fail row
+      function row(ok, label, sevColor) {
+        return `<div style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:8px;margin-bottom:6px;background:${ok?'#f0faf4':sevColor+'12'};border:1px solid ${ok?'#27ae60':sevColor}">
+          <div style="font-size:16px">${ok?'✅':'⚠️'}</div>
+          <div style="flex:1;font-weight:600;color:${ok?'var(--green)':sevColor};font-size:12px">${label}</div>
+        </div>`;
+      }
+
+      const maxDiskStr = d.maxDiskUsagePct !== null && d.maxDiskUsagePct !== undefined ? Math.round(d.maxDiskUsagePct) + '%' : '—';
+
+      return `<div class="section-title">🗂️ Device Classification — Replace / Repair / Upgrade / Healthy</div>
+      <div style="background:${catBg};border:2px solid ${catColor};border-radius:12px;padding:16px;margin-bottom:20px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:${catColor}">${catMsg}</div>
+            <div style="font-size:11px;color:var(--muted);margin-top:3px">CPU floor: ${cpuFloorLabel} · RAM: ≥85% used + CPU EOL → Critical (Replace); ≥85% used + healthy CPU → Upgrade; ignored for MacBooks · Storage critical: SMART failed or >5 disk errors or >55°C · Repair: 1-5 disk errors or critical/poor battery · Upgrade: storage below NVMe AND disk queue ≥2, or disk ≥90% full · Stacking (2+ component-failure signals → Replace) counts disk errors, battery, RAM-with-EOL-CPU, and storage-type-with-elevated-queue — never disk space alone</div>
+          </div>
+          <div style="font-size:11px;font-weight:700;padding:4px 12px;border-radius:20px;background:${catColor};color:#fff">${catIcon} ${cat}${d.isCriticalStack ? ' ⚠️' : ''}</div>
+        </div>
+        ${row(!flags.cpuEOL, 'CPU: ' + cpuGenLabel + (flags.cpuEOL ? ' — ' + cpuFloorLabel + ' → End of Life' : ' — above floor'), '#e74c3c')}
+        ${d.platform === 'macos'
+          ? row(true, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used — not assessed for MacBooks (unified memory)', '#e74c3c')
+          : row(!flags.ramCriticalReplaceTier && !flags.ramCriticalUpgradeTier, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramCriticalReplaceTier ? ' — ≥85% + CPU EOL → Critical' : flags.ramCriticalUpgradeTier ? ' — ≥85%, CPU healthy → Upgrade' : ' — healthy headroom'), flags.ramCriticalReplaceTier ? '#e74c3c' : '#d9822b')}
+        ${row(!flags.diskSmartCritical, 'Storage SMART: ' + (d.smartOverall||'Unknown') + (flags.diskSmartCritical ? ' — Failed/Predicted → Critical' : ' — healthy'), '#e74c3c')}
+        ${row(!flags.diskErrorsHigh, 'Disk Errors (30d): ' + (d.diskErr||0) + (flags.diskErrorsHigh ? ' — >5 → Critical' : (flags.diskErrorsLow ? ' — 1-5 → Repair' : ' — none')), flags.diskErrorsHigh ? '#e74c3c' : '#e67e22')}
+        ${row(!flags.highTemp, 'Max Drive Temp: ' + (d.smartTempMax!==null?d.smartTempMax+'°C':'—') + (flags.highTemp ? ' — >55°C → Critical' : ' — within range'), '#e74c3c')}
+        ${row(!flags.batteryCritical, d.isLaptop ? ('Battery: ' + (d.batteryRating||'Unknown') + (flags.batteryCritical ? ' — Critical/Poor → Repair' : ' — healthy')) : 'Battery: N/A — Desktop', '#e67e22')}
+        ${(function() {
+          const isOld = (d.storageType||'').toUpperCase().includes('HDD') || ((d.storageType||'').toUpperCase().includes('SATA') && !(d.storageType||'').toUpperCase().includes('NVME'));
+          const label = d.platform==='macos' ? ' — not assessed for MacBooks'
+            : flags.slowStorageType ? ' — below NVMe with elevated disk queue (' + (d.diskQueue||0) + ') → Upgrade'
+            : isOld ? ' — below NVMe, but queue healthy (' + (d.diskQueue||0) + ')'
+            : ' — NVMe/Apple SSD';
+          return row(!flags.slowStorageType, 'Storage Type: ' + (d.storageType||'Unknown') + label, '#d9822b');
+        })()}
+        ${row(!flags.storageSpaceLow, 'Storage Space Used: ' + maxDiskStr + (flags.storageSpaceLow ? ' — ≥90% full → Upgrade' : ' — healthy headroom'), '#d9822b')}
+        ${triggers.length ? `<div style="margin-top:10px;font-size:11px;color:var(--muted)"><b>Triggered by:</b> ${triggers.join(' · ')}</div>` : ''}
+      </div>`;
+    })()}
+
+    <!-- SMART DRIVE HEALTH CARD -->
+    <div class="section-title">🩺 SMART Drive Health</div>
+    <div class="detail-card" style="margin-bottom:20px;background:${d.smartFailurePredicted||d.smartOverall==='Failed'?'#fff5f5':d.smartOverall==='Warning'?'#fffaf0':'var(--surface2)'}">
+      <h4 style="color:${d.smartFailurePredicted||d.smartOverall==='Failed'?'var(--red)':d.smartOverall==='Warning'?'var(--amber)':'var(--accent)'}">
+        ${d.smartFailurePredicted ? '⚠️ Failure Predicted — Replace Drive Immediately' : d.smartOverall==='Failed' ? '❌ Drive Failed — Data Loss Risk' : d.smartOverall==='Warning' ? '⚠️ Drive Warning — Plan Replacement' : d.smartOverall==='Healthy' ? '✓ SMART Drive Healthy' : '— SMART Data Not Available'}
+      </h4>
+      <div class="detail-row"><span class="detail-key">Overall Health</span><span class="detail-val" style="font-weight:700;color:${d.smartFailurePredicted||d.smartOverall==='Failed'?'var(--red)':d.smartOverall==='Warning'?'var(--amber)':d.smartOverall==='Healthy'?'var(--green)':'var(--muted)'}">${d.smartOverall||'Unknown'}</span></div>
+      <div class="detail-row"><span class="detail-key">Failure Predicted</span><span class="detail-val" style="font-weight:700;color:${d.smartFailurePredicted?'var(--red)':'var(--green)'}">${d.smartFailurePredicted ? '⚠️ YES — Replace ASAP' : '✓ No'}</span></div>
+      <div class="detail-row"><span class="detail-key">Reallocated + Pending Sectors</span><span class="detail-val" style="color:${d.smartReallocTotal>0?'var(--red)':'var(--green)'};font-weight:700">${d.smartReallocTotal > 0 ? d.smartReallocTotal + ' ⚠️' : '0 ✓'}</span></div>
+      <div class="detail-row"><span class="detail-key">Max Drive Temperature</span><span class="detail-val" style="color:${d.smartTempMax>55?'var(--red)':d.smartTempMax>45?'var(--amber)':'var(--green)'}">${d.smartTempMax !== null ? d.smartTempMax + '°C ' + (d.smartTempMax>55?'⚠️ HOT':d.smartTempMax>45?'Warm':'OK') : '—'}</span></div>
+      <div class="detail-row"><span class="detail-key">SSD Wear (Highest Worn)</span><span class="detail-val" style="color:${d.smartWearMin!==null&&d.smartWearMin>=90?'var(--red)':d.smartWearMin!==null&&d.smartWearMin>=70?'var(--amber)':'var(--green)'}">${d.smartWearMin !== null ? d.smartWearMin + '% worn' + (d.smartWearMin>=90?' — Replace Soon':'') : '—'}</span></div>
+      ${buildSmartDriveRows(d.smartDrives||[])}
+    </div>
+
+    <!-- BATTERY HEALTH CARD -->
+    <div class="section-title">🔋 Battery Health</div>
+    ${buildBatteryCard(d)}
+    <div class="section-title">Detected Applications</div>
+    <div class="proc-grid">${procHtml}</div>
+    <div class="section-title">Crash & Failure Events (Last 30 Days)</div>
+    <div class="crash-table-wrap"><table class="ct"><thead><tr><th>Time</th><th>Category</th><th>Source</th></tr></thead><tbody>${crashHtml}</tbody></table></div>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// KPI FILTER
+// ═══════════════════════════════════════════════════════════════════════
+let activeFilter = null;
+
+function applyKpiFilter(fi) {
+  const filters = window._kpiFilters || [];
+  const fn = filters[fi] || null;
+  if (activeFilter === fi) {
+    // Toggle off
+    activeFilter = null;
+    filterDeviceTable(null);
+    document.querySelectorAll('.kpi-card').forEach(c => c.style.outline = '');
+  } else {
+    activeFilter = fi;
+    filterDeviceTable(fn);
+    document.querySelectorAll('.kpi-card').forEach((c) => {
+      c.style.outline = parseInt(c.getAttribute('data-fi')) === fi ? '2px solid var(--accent)' : '';
+    });
+  }
+}
+
+function filterDeviceTable(filterFn) {
+  const rows = document.querySelectorAll('#deviceTableBody tr');
+  const label = document.getElementById('filterLabel');
+  if (!filterFn) {
+    rows.forEach(r => r.style.display = '');
+    if (label) label.style.display = 'none';
+    return;
+  }
+  let shown = 0;
+  rows.forEach((row, i) => {
+    const d = devices[parseInt(row.getAttribute('data-idx'))];
+    if (!d) { row.style.display = 'none'; return; }
+    const match = filterFn(d);
+    row.style.display = match ? '' : 'none';
+    if (match) shown++;
+  });
+  if (label) { label.textContent = shown + ' device(s) shown — click again or Total Devices to clear filter'; label.style.display = ''; }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// SORT TABLE
+// ═══════════════════════════════════════════════════════════════════════
+function sortTable(col) {
+  if (sortCol === col) sortAsc = !sortAsc; else { sortCol = col; sortAsc = true; }
+  const attrs = ['data-pc','data-age','data-os','data-ram','data-cpu','data-dq','data-disk','data-bsod','data-lowmem','data-devtype','data-smart','data-bat','data-score','data-twoyear','data-action','data-verdict'];
+  const tbody = document.getElementById('deviceTableBody');
+  const rows  = Array.from(tbody.querySelectorAll('tr'));
+  document.querySelectorAll('#devTable thead th').forEach((th,i) => th.className = i===col ? (sortAsc?'asc':'desc') : '');
+  rows.sort((a,b) => {
+    const av = a.getAttribute(attrs[col])||'', bv = b.getAttribute(attrs[col])||'';
+    const an = parseFloat(av), bn = parseFloat(bv);
+    const r  = (!isNaN(an)&&!isNaN(bn)) ? an-bn : av.localeCompare(bv);
+    return sortAsc ? r : -r;
+  });
+  rows.forEach(r => tbody.appendChild(r));
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// CSV EXPORT
+// ═══════════════════════════════════════════════════════════════════════
+function exportCSV() {
+  if (devices.length === 0) { alert('No devices loaded. Upload reports first.'); return; }
+
+  // Defensive normalisation — ensure action classification is computed even if
+  // exportCSV() is called before the fleet view has been rendered.
+  devices.forEach(d => {
+    if (!d.actionCategory) {
+      const cls = classifyDeviceAction(d);
+      d.actionCategory  = cls.category;
+      d.actionTriggers  = cls.triggers;
+      d.isCriticalStack = cls.isCriticalStack;
+      d.actionFlags     = cls.flags;
+      d.maxDiskUsagePct = cls.maxDiskUsagePct;
+    }
+  });
+
+  const ts  = new Date().toISOString().slice(0,10).replace(/-/g,'');
+  const filename = 'Aava Global_Endpoint_Health_Report_' + ts + '.csv';
+
+  // Escape a value for CSV: wrap in quotes, escape internal quotes
+  function esc(v) {
+    const s = (v === null || v === undefined) ? '' : String(v);
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+
+  const headers = [
+    'Device Name','Model','Operating System','CPU',
+    'Device Type','Is Laptop',
+    'Total RAM (GB)','RAM Used %',
+    'CPU Usage %','Disk Queue',
+    'Disk Errors (30d)','Power Outage Crashes (30d)','Low Memory Warnings (30d)','App Hangs (30d)','App Crashes (30d)',
+    'SMART Overall Health','SMART Failure Predicted','SMART Realloc+Pending Sectors','Max Drive Temp (°C)','SSD Wear Level (Max %)',
+    'Battery Health %','Battery Rating','Battery Cycles','Battery Status',
+    'Fitness Score','2-Year Rating','Verdict',
+    'Storage Type','Max Disk Usage %',
+    'Action Category','Action Triggers','Critical (Stacked Issues)',
+    'Estimated Device Age','Device Age (Years)',
+    'Last Boot','Uptime','BIOS',
+    'Action Required',
+    'Drives'
+  ];
+
+  const rows = devices.map(d => [
+    esc(d.pcName),
+    esc(d.model),
+    esc(d.os),
+    esc(d.cpu),
+    esc(d.platform==='macos' ? 'MACBOOK' : (d.deviceType||'Unknown')),
+    esc(d.isLaptop ? 'Yes' : 'No'),
+    esc(d.ramTotal),
+    esc(d.ramUsedPct),
+    esc(d.cpuPct),
+    esc(d.diskQueue),
+    esc(d.diskErr),
+    esc(d.bsods),
+    esc(d.lowMem),
+    esc(d.appHangs),
+    esc(d.appCrash||0),
+    esc(d.smartOverall||'Unknown'),
+    esc(d.smartFailurePredicted ? 'Yes' : 'No'),
+    esc(d.smartReallocTotal||0),
+    esc(d.smartTempMax !== null ? d.smartTempMax : 'N/A'),
+    esc(d.smartWearMin !== null ? d.smartWearMin : 'N/A'),
+    esc(d.isLaptop && d.batteryHealthPct !== null ? d.batteryHealthPct : 'N/A'),
+    esc(d.batteryRating||'N/A'),
+    esc(d.isLaptop && d.batteryCycles !== null ? d.batteryCycles : 'N/A'),
+    esc(d.isLaptop ? (d.batteryStatus||'Unknown') : 'N/A'),
+    esc(d.fitnessScore),
+    esc(d.twoYear),
+    esc(d.verdict),
+    esc(d.storageType),
+    esc(d.maxDiskUsagePct !== null && d.maxDiskUsagePct !== undefined ? Math.round(d.maxDiskUsagePct) : 'N/A'),
+    esc(d.actionCategory||'Unknown'),
+    esc((d.actionTriggers||[]).join('; ')),
+    esc(d.isCriticalStack ? 'Yes' : 'No'),
+    esc(d.deviceAgeStr||'Unknown'),
+    esc(d.deviceAgeYears !== null && d.deviceAgeYears !== undefined ? d.deviceAgeYears : 'N/A'),
+    esc(d.lastBoot),
+    esc(d.uptime),
+    esc(d.bios),
+    esc((d.hwRecStr||'').replace(/\|/g,';')),
+    esc((d.drives||[]).map(dr => dr.drive + ' ' + dr.free + 'GB free/' + dr.total + 'GB').join('; '))
+  ].join(','));
+
+  const csv = [headers.map(h => esc(h)).join(','), ...rows].join('\r\n');
+
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+
+  console.log('CSV exported:', filename, devices.length, 'rows');
+  alert('✅ CSV Exported!\n\n📊 ' + filename + '\n\n' + devices.length + ' devices · Opens in Excel.');
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// HTML SNAPSHOT — standalone management report
+// ═══════════════════════════════════════════════════════════════════════
+function snapshotHTML() {
+  if (devices.length === 0) { alert('No devices loaded. Upload reports first.'); return; }
+
+  // Defensive normalisation — ensure every device has action classification computed,
+  // even if snapshotHTML() is called before the fleet view has been rendered.
+  devices.forEach(d => {
+    if (!d.actionCategory) {
+      const cls = classifyDeviceAction(d);
+      d.actionCategory  = cls.category;
+      d.actionTriggers  = cls.triggers;
+      d.isCriticalStack = cls.isCriticalStack;
+      d.actionFlags     = cls.flags;
+      d.maxDiskUsagePct = cls.maxDiskUsagePct;
+    }
+  });
+
+  const now      = new Date();
+  const dateStr  = now.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+  const timeStr  = now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+  const ts       = now.toISOString().slice(0,10).replace(/-/g,'');
+  const filename = 'Aava Global_Endpoint_Health_Report_' + ts + '.html';
+
+  const total    = devices.length;
+  const pass     = devices.filter(d=>d.verdict==='PASS').length;
+  const attn     = devices.filter(d=>d.verdict==='NEEDS ATTENTION').length;
+  const fail     = devices.filter(d=>d.verdict==='FAIL').length;
+  const scored   = devices.filter(d=>d.fitnessScore!==null);
+  const avgScore = scored.length ? Math.round(scored.reduce((s,d)=>s+d.fitnessScore,0)/scored.length) : '—';
+  // Action category counts — Replace / Repair / Upgrade / Healthy
+  const catReplace2 = devices.filter(d=>d.actionCategory==='REPLACE').length;
+  const catRepair2  = devices.filter(d=>d.actionCategory==='REPAIR').length;
+  const catUpgrade2 = devices.filter(d=>d.actionCategory==='UPGRADE').length;
+  const catHealthy2 = devices.filter(d=>d.actionCategory==='HEALTHY').length;
+  const criticalStackCount2 = devices.filter(d=>d.isCriticalStack).length;
+  const macbookCnt = devices.filter(d=>d.platform==='macos').length;
+  const laptopCnt  = devices.filter(d=>d.isLaptop&&d.platform!=='macos').length;
+  const desktopCnt = devices.filter(d=>!d.isLaptop&&d.platform!=='macos'&&d.deviceType!=='UNKNOWN').length;
+  const macCnt     = devices.filter(d=>d.platform==='macos').length;
+  const winCnt     = devices.filter(d=>d.platform!=='macos').length;
+
+  const vc = v => v==='PASS'?'#27ae60':v==='FAIL'?'#e74c3c':'#e67e22';
+  const fc = t => t==='GOOD FOR 2 YEARS'?'#27ae60':t==='REVIEW NEEDED'?'#e67e22':t==='UPGRADE SOON'?'#e74c3c':'#c0392b';
+  const sc = n => n>=85?'#27ae60':n>=65?'#e67e22':'#e74c3c';
+
+  // Table rows
+  const rowsHtml = devices.map((d,i) => {
+    const cc = d.cpuPct>=90?'#e74c3c':d.cpuPct>=70?'#e67e22':'#27ae60';
+    const dc = d.diskErr>0?'#e74c3c':'#7f8c8d';
+    const pc = d.bsods>0?'#e74c3c':'#7f8c8d';
+    const lc = d.lowMem>0?'#e67e22':'#7f8c8d';
+    const dtLabel = d.platform==='macos' ? '🍎 MacBook' : d.isLaptop ? '💻 Laptop' : '🖥️ Desktop';
+    const dtColor = d.platform==='macos' ? '#555' : d.isLaptop ? '#1565c0' : '#2e7d32';
+    const smColor = d.smartFailurePredicted||d.smartOverall==='Failed'?'#e74c3c':d.smartOverall==='Warning'?'#e67e22':d.smartOverall==='Healthy'?'#27ae60':'#7f8c8d';
+    const smLabel = d.smartFailurePredicted?'⚠️ Fail Pred.':d.smartOverall==='Failed'?'❌ Failed':d.smartOverall==='Warning'?'⚠️ Warning':d.smartOverall==='Healthy'?'✓ Healthy':'—';
+    const batColor = !d.isLaptop?'#7f8c8d':d.batteryRating==='Good'?'#27ae60':d.batteryRating==='Fair'?'#e67e22':d.batteryRating==='Poor'||d.batteryRating==='Critical'?'#e74c3c':'#7f8c8d';
+    const batLabel = !d.isLaptop?'N/A':d.batteryHealthPct!==null?d.batteryHealthPct+'% — '+d.batteryRating:d.batteryRating;
+    const plBadge  = d.platform==='macos'
+      ? '<span style="font-size:9px;background:#1d1d1f20;color:#444;border:1px solid #86868b;border-radius:4px;padding:1px 5px;margin-left:4px">🍎 macOS</span>'
+      : '<span style="font-size:9px;background:#0078d420;color:#0063b1;border:1px solid #0078d4;border-radius:4px;padding:1px 5px;margin-left:4px">🪟 Win</span>';
+    // Column 4 (Disk Queue / Disk %): show disk% for macOS
+    const col4 = d.platform==='macos'
+      ? '<span style="color:' + ((d.diskPct||0)>=90?'#e74c3c':(d.diskPct||0)>=70?'#e67e22':'#7f8c8d') + '">' + (d.diskPct||0) + '% full</span>'
+      : '<span style="font-family:monospace">' + (d.diskQueue||0) + '</span>';
+    // Column 6 (Crashes/Panics): add "Panics" note for macOS
+    const col6 = d.bsods>0 && d.platform==='macos'
+      ? '<span style="font-weight:700;color:' + pc + '">' + d.bsods + '</span><span style="font-size:9px;color:#7f8c8d;display:block">panics</span>'
+      : '<span style="font-weight:700;color:' + pc + '">' + (d.bsods||0) + '</span>';
+    const actionColor = d.actionCategory==='REPLACE'?'#e74c3c':d.actionCategory==='REPAIR'?'#e67e22':d.actionCategory==='UPGRADE'?'#d9822b':'#27ae60';
+    const actionIcon  = d.actionCategory==='REPLACE'?'❌':d.actionCategory==='REPAIR'?'🔧':d.actionCategory==='UPGRADE'?'⬆️':'✅';
+    const actionTitle = ((d.actionTriggers||[]).join(', ')||'No issues detected').replace(/"/g,'');
+    const ageOld = d.deviceAgeYears !== null && d.deviceAgeYears !== undefined && d.deviceAgeYears >= 5;
+    const ageColor = ageOld ? '#e74c3c' : (d.deviceAgeYears !== null && d.deviceAgeYears !== undefined && d.deviceAgeYears >= 3) ? '#e67e22' : '#7f8c8d';
+    const ageCell = d.deviceAgeYears !== null && d.deviceAgeYears !== undefined
+      ? '<span style="font-family:monospace;font-weight:700;color:' + ageColor + '">' + d.deviceAgeYears.toFixed(1) + ' yr</span>' + (ageOld ? '<br><span style="font-size:9px;background:#e74c3c15;color:#e74c3c;border:1px solid #e74c3c;border-radius:6px;padding:1px 5px">⏳ 5+ yrs</span>' : '')
+      : '<span style="color:#7f8c8d">' + (d.deviceAgeStr||'Unknown') + '</span>';
+    return '<tr class="dr"'
+      + ' data-idx="' + i + '"'
+      + ' data-pc="' + (d.pcName||'').replace(/"/g,'') + '"'
+      + ' data-age="' + (d.deviceAgeYears !== null && d.deviceAgeYears !== undefined ? d.deviceAgeYears : '') + '"'
+      + ' data-os="' + (d.os||'').replace(/"/g,'') + '"'
+      + ' data-ram="' + (d.ramTotal||0) + '"'
+      + ' data-cpu="' + (d.cpuPct||0) + '"'
+      + ' data-dq="' + (d.diskQueue||0) + '"'
+      + ' data-disk="' + (d.diskErr||0) + '"'
+      + ' data-bsod="' + (d.bsods||0) + '"'
+      + ' data-lowmem="' + (d.lowMem||0) + '"'
+      + ' data-devtype="' + (d.deviceType||'') + '"'
+      + ' data-smart="' + (d.smartOverall||'') + '"'
+      + ' data-bat="' + (d.batteryRating||'') + '"'
+      + ' data-score="' + (d.fitnessScore||0) + '"'
+      + ' data-twoyear="' + (d.twoYear||'') + '"'
+      + ' data-verdict="' + (d.verdict||'') + '"'
+      + ' data-action="' + (d.actionCategory||'') + '"'
+      + ' onclick="openDev(' + i + ')">'
+      + '<td><b>' + d.pcName + '</b>' + plBadge + '<br><span style="color:#7f8c8d;font-size:10px">' + (d.model||'') + '</span></td>'
+      + '<td>' + ageCell + '</td>'
+      + '<td style="font-size:11px;color:#555">' + (d.os||'').replace('Microsoft ','').substring(0,30) + '</td>'
+      + '<td>' + (d.ramTotal>0?d.ramTotal+'GB':'—') + '<br><span style="color:#7f8c8d;font-size:10px">' + (d.ramUsedPct||0) + '% used</span></td>'
+      + '<td style="font-weight:700;color:' + cc + '">' + (d.cpuPct||0) + '%</td>'
+      + '<td>' + col4 + '</td>'
+      + '<td style="font-weight:700;color:' + dc + '">' + (d.diskErr||0) + '</td>'
+      + '<td>' + col6 + '</td>'
+      + '<td style="color:' + lc + '">' + (d.lowMem||0) + '</td>'
+      + '<td style="font-size:11px;font-weight:700;color:' + dtColor + '">' + dtLabel + '</td>'
+      + '<td style="font-size:11px;font-weight:700;color:' + smColor + '">' + smLabel + '</td>'
+      + '<td style="font-size:11px;font-weight:700;color:' + batColor + '">' + batLabel + '</td>'
+      + '<td style="font-weight:800;color:' + sc(d.fitnessScore) + ';font-size:15px">' + d.fitnessScore + '</td>'
+      + '<td style="font-size:11px;font-weight:700;color:' + fc(d.twoYear) + '">' + (d.twoYear||'—') + '</td>'
+      + '<td title="' + actionTitle + '" style="font-size:11px;font-weight:700;color:' + actionColor + '">' + actionIcon + ' ' + (d.actionCategory||'—') + (d.isCriticalStack?' ⚠️':'') + '</td>'
+      + '<td style="font-weight:700;color:' + vc(d.verdict) + '">' + (d.verdict||'—') + '</td>'
+      + '<td style="color:#1a237e;font-size:16px">›</td>'
+      + '</tr>';
+  }).join('');
+
+  // Device detail panels
+  const detailPanels = devices.map((d,i) => {
+    const dsc = sc(d.fitnessScore), dvc = vc(d.verdict);
+    const drives = (d.drives||[]).map(dr => {
+      const used = dr.total>0?Math.round((dr.total-dr.free)/dr.total*100):0;
+      const dc   = used>=90?'#e74c3c':used>=75?'#e67e22':'#27ae60';
+      return '<div class="dr2"><span class="dk">' + dr.drive + '</span><span class="dv"><span style="font-size:11px;color:#7f8c8d">' + dr.free + 'GB free / ' + dr.total + 'GB</span><div style="background:#ecf0f1;border-radius:3px;height:8px;width:80px;margin-top:3px"><div style="background:' + dc + ';width:' + used + '%;height:100%;border-radius:3px"></div></div><span style="color:' + dc + ';font-size:11px">' + used + '%</span></span></div>';
+    }).join('');
+    const procs = (d.processes||[]).map(p =>
+      '<span style="display:inline-block;padding:5px 10px;border-radius:14px;font-size:12px;border:1px solid ' + (p.running?'#27ae60':'#ddd') + ';margin:3px;color:' + (p.running?'#27ae60':'#7f8c8d') + '">' + (p.running?'●':'○') + ' ' + p.name + '</span>'
+    ).join('') || '<span style="color:#7f8c8d;font-size:12px">No process data</span>';
+    const crashes = (d.crashEvents||[]).length===0
+      ? '<tr><td colspan="3" style="text-align:center;color:#27ae60;padding:12px">✓ No crash events</td></tr>'
+      : (d.crashEvents||[]).slice(0,30).map(e => {
+          const ec = e.category.includes('BSOD')||e.category.includes('SHUTDOWN')?'#e74c3c':e.category.includes('MEMORY')||e.category.includes('HANG')?'#e67e22':'#7f8c8d';
+          return '<tr><td style="color:#7f8c8d;font-family:monospace;font-size:11px">' + e.time + '</td><td style="color:' + ec + ';font-size:11px;font-weight:700">' + (e.category.includes('SHUTDOWN')?'POWER OUTAGE CRASH':e.category) + '</td><td style="color:#7f8c8d;font-size:11px">' + (e.source||'—') + '</td></tr>';
+        }).join('');
+    return '<div id="dv' + i + '" style="display:none">'
+      + '<button onclick="showFleetPanel()" style="background:#1a237e;color:#fff;border:none;padding:8px 16px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;margin-bottom:20px">← Back to Endpoint Overview</button>'
+      + '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:20px;flex-wrap:wrap;gap:12px">'
+      + '<div><div style="font-size:24px;font-weight:800;color:#1a237e">' + d.pcName + '</div><div style="color:#7f8c8d;font-size:12px;margin-top:3px">' + (d.model||'') + '</div></div>'
+      + '<div style="text-align:right"><div style="font-size:44px;font-weight:900;color:' + dsc + ';line-height:1">' + d.fitnessScore + '</div><div style="font-size:10px;color:#7f8c8d;letter-spacing:1px">FITNESS / 100</div><div style="font-size:17px;font-weight:800;color:' + dvc + ';margin-top:3px">' + d.verdict + '</div><div style="font-size:11px;color:#7f8c8d">' + (d.twoYear||'') + '</div></div>'
+      + '</div>'
+      + '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px">'
+      + '<div style="background:#f8f9ff;border-radius:10px;padding:14px"><h4 style="font-size:12px;font-weight:700;color:#1a237e;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e8eaf0">System Information</h4>'
+      + '<div class="dr2"><span class="dk">Operating System</span><span class="dv" style="font-size:11px">' + (d.os||'—') + '</span></div>'
+      + '<div class="dr2"><span class="dk">CPU</span><span class="dv" style="font-size:11px">' + (d.cpu||'—') + '</span></div>'
+      + '<div class="dr2"><span class="dk">Total RAM</span><span class="dv">' + (d.ramTotal>0?d.ramTotal+' GB':'—') + '</span></div>'
+      + '<div class="dr2"><span class="dk">Device Type</span><span class="dv" style="font-weight:700;color:' + (d.platform==='macos'?'#555':d.isLaptop?'#1565c0':'#2e7d32') + '">' + (d.platform==='macos'?'🍎 MacBook':d.isLaptop?'💻 Laptop':'🖥️ Desktop') + '</span></div>'+ '<div class="dr2"><span class="dk">Storage Type</span><span class="dv">' + (d.storageType||'—') + '</span></div>'
+      + '<div class="dr2"><span class="dk">Estimated Device Age</span><span class="dv" style="font-size:11px" title="Estimate \u2014 not an exact purchase date">' + (d.deviceAgeYears !== null && d.deviceAgeYears !== undefined ? ('<b style="color:' + (d.deviceAgeYears>=5?'#e74c3c':d.deviceAgeYears>=3?'#e67e22':'#27ae60') + '">' + d.deviceAgeStr + (d.deviceAgeYears>=5?' \u23F3 (5+ yrs)':'') + '</b>') : (d.deviceAgeStr||'Unknown')) + '</span></div>'
+      + '<div class="dr2"><span class="dk">Last Boot</span><span class="dv" style="font-size:11px">' + (d.lastBoot||'—') + '</span></div>'
+      + '<div class="dr2"><span class="dk">Uptime</span><span class="dv">' + (d.uptime||'—') + '</span></div>'
+      + '<div class="dr2"><span class="dk">BIOS</span><span class="dv" style="font-size:11px">' + (d.bios||'—') + '</span></div>'
+      + drives + '</div>'
+      + '<div style="background:#f8f9ff;border-radius:10px;padding:14px"><h4 style="font-size:12px;font-weight:700;color:#1a237e;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e8eaf0">Live Performance</h4>'
+      + '<div class="dr2"><span class="dk">CPU Usage</span><span class="dv" style="font-weight:700;color:' + (d.cpuPct>=90?'#e74c3c':d.cpuPct>=70?'#e67e22':'#27ae60') + '">' + (d.cpuPct||0) + '%</span></div>'
+      + '<div class="dr2"><span class="dk">RAM Used</span><span class="dv">' + (d.ramUsedPct||0) + '%</span></div>'
+      + (d.platform==='macos'
+          ? '<div class="dr2"><span class="dk">Disk Full</span><span class="dv" style="color:' + ((d.diskPct||0)>=90?'#e74c3c':(d.diskPct||0)>=70?'#e67e22':'#27ae60') + ';font-weight:700">' + (d.diskPct||0) + '%</span></div>'
+            + '<div class="dr2"><span class="dk">Memory Pressure</span><span class="dv">' + (d.memPressure||0) + '%</span></div>'
+            + '<div class="dr2"><span class="dk">Kernel Panics (30d)</span><span class="dv" style="font-weight:700;color:' + (d.bsods>0?'#e74c3c':'#27ae60') + '">' + (d.bsods||0) + '</span></div>'
+            + '<div class="dr2"><span class="dk">App Crashes (30d)</span><span class="dv" style="color:' + ((d.appCrash||0)>0?'#e67e22':'#27ae60') + '">' + (d.appCrash||0) + '</span></div>'
+          : '<div class="dr2"><span class="dk">Disk Queue</span><span class="dv" style="color:' + (d.diskQueue>=2?'#e74c3c':d.diskQueue>=1?'#e67e22':'#27ae60') + '">' + (d.diskQueue||0) + '</span></div>'
+            + '<div class="dr2"><span class="dk">Power Outage Crashes (30d)</span><span class="dv" style="color:' + (d.bsods>0?'#e74c3c':'#27ae60') + '">' + (d.bsods||0) + '</span></div>'
+            + '<div class="dr2"><span class="dk">App Hangs (30d)</span><span class="dv" style="color:' + (d.appHangs>0?'#e67e22':'#27ae60') + '">' + (d.appHangs||0) + '</span></div>'
+        )
+      + '<div class="dr2"><span class="dk">Disk Errors (30d)</span><span class="dv" style="font-weight:700;color:' + (d.diskErr>0?'#e74c3c':'#27ae60') + '">' + (d.diskErr>0?d.diskErr+' — ACTION REQUIRED':'✓ None') + '</span></div>'
+      + '<div class="dr2"><span class="dk">Low Memory Events (30d)</span><span class="dv" style="color:' + (d.lowMem>0?'#e67e22':'#27ae60') + '">' + (d.lowMem||0) + '</span></div>'
+      + '</div></div>'
+      + '<div style="background:' + ((d.actionCategory==='HEALTHY')?'#d4edda':'#fff3cd') + ';border:1px solid ' + ((d.actionCategory==='HEALTHY')?'#28a745':'#ffc107') + ';border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:12px;line-height:1.6"><b>Action Required:</b> ' + ((d.actionTriggers&&d.actionTriggers.length)?d.actionTriggers.join(' | '):'\u2705 No upgrades required') + '</div>'
+      + (function() {
+          const flags = d.actionFlags||{};
+          const cat = d.actionCategory||'HEALTHY';
+          const triggers = d.actionTriggers||[];
+          const cpuGenLabel = d.platform==='macos'
+            ? ((d.macExtras&&d.macExtras.isAppleSilicon) ? 'Apple Silicon (M-series)' : 'Intel Mac')
+            : (d.cpuGenNum !== null && d.cpuGenNum !== undefined ? d.cpuGenNum+'th Gen' : 'Unknown Gen');
+          const cpuFloorLabel = d.platform==='macos' ? 'below M1' : (d.isLaptop ? 'below 10th Gen' : 'below 9th Gen');
+          function row2(ok, label, sevColor) {
+            return '<div style="display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px;margin-bottom:5px;background:' + (ok?'#f0faf4':sevColor+'12') + ';border:1px solid ' + (ok?'#27ae60':sevColor) + '">'
+              + '<div style="font-size:15px">' + (ok?'✅':'⚠️') + '</div>'
+              + '<div style="flex:1;font-weight:600;color:' + (ok?'#27ae60':sevColor) + ';font-size:12px">' + label + '</div>'
+              + '</div>';
+          }
+          const catColor = cat==='REPLACE'?'#e74c3c':cat==='REPAIR'?'#e67e22':cat==='UPGRADE'?'#d9822b':'#27ae60';
+          const catBg    = cat==='REPLACE'?'#fff5f5':cat==='REPAIR'?'#fffaf0':cat==='UPGRADE'?'#fffaf0':'#f0faf4';
+          const catIcon  = cat==='REPLACE'?'❌':cat==='REPAIR'?'🔧':cat==='UPGRADE'?'⬆️':'✅';
+          const catMsg   = cat==='REPLACE'
+              ? (d.isCriticalStack ? '⚠️ CRITICAL — Multiple issues stacked. Replacement recommended.' : '❌ REPLACE — Device should be replaced, not repaired.')
+            : cat==='REPAIR'  ? '🔧 REPAIR — Component-level fix needed; device otherwise viable.'
+            : cat==='UPGRADE' ? '⬆️ UPGRADE — Performance headroom issue; device otherwise viable.'
+            : '✅ HEALTHY — No action required.';
+          const maxDiskStr = (d.maxDiskUsagePct!==null && d.maxDiskUsagePct!==undefined) ? Math.round(d.maxDiskUsagePct)+'%' : '—';
+          return '<div style="font-size:13px;font-weight:700;color:#1a237e;margin:0 0 8px;padding-bottom:6px;border-bottom:2px solid #e8eaf0">&#x1F5C2; Device Classification \u2014 Replace / Repair / Upgrade / Healthy</div>'
+            + '<div style="background:' + catBg + ';border:2px solid ' + catColor + ';border-radius:10px;padding:14px;margin-bottom:16px">'
+            + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">'
+            + '<div><div style="font-size:13px;font-weight:800;color:' + catColor + '">' + catMsg + '</div>'
+            + '<div style="font-size:11px;color:#7f8c8d;margin-top:2px">CPU floor: ' + cpuFloorLabel + ' &middot; RAM: &ge;85% used + CPU EOL &rarr; Critical (Replace); &ge;85% used + healthy CPU &rarr; Upgrade; ignored for MacBooks &middot; Storage critical: SMART failed, &gt;5 disk errors, or &gt;55&deg;C &middot; Repair: 1-5 disk errors or critical/poor battery &middot; Upgrade: storage below NVMe AND disk queue &ge;2, or disk &ge;90% full &middot; Stacking (2+ component-failure signals &rarr; Replace) counts disk errors, battery, RAM-with-EOL-CPU, and storage-type-with-elevated-queue &mdash; never disk space alone</div></div>'
+            + '<div style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:' + catColor + ';color:#fff">' + catIcon + ' ' + cat + (d.isCriticalStack?' \u26A0\uFE0F':'') + '</div>'
+            + '</div>'
+            + row2(!flags.cpuEOL, 'CPU: ' + cpuGenLabel + (flags.cpuEOL ? ' \u2014 ' + cpuFloorLabel + ' \u2192 End of Life' : ' \u2014 above floor'), '#e74c3c')
+            + (d.platform === 'macos'
+                ? row2(true, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used \u2014 not assessed for MacBooks (unified memory)', '#e74c3c')
+                : row2(!flags.ramCriticalReplaceTier && !flags.ramCriticalUpgradeTier, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramCriticalReplaceTier ? ' \u2014 \u226585% + CPU EOL \u2192 Critical' : flags.ramCriticalUpgradeTier ? ' \u2014 \u226585%, CPU healthy \u2192 Upgrade' : ' \u2014 healthy headroom'), flags.ramCriticalReplaceTier ? '#e74c3c' : '#d9822b'))
+            + row2(!flags.diskSmartCritical, 'Storage SMART: ' + (d.smartOverall||'Unknown') + (flags.diskSmartCritical ? ' \u2014 Failed/Predicted \u2192 Critical' : ' \u2014 healthy'), '#e74c3c')
+            + row2(!flags.diskErrorsHigh, 'Disk Errors (30d): ' + (d.diskErr||0) + (flags.diskErrorsHigh ? ' \u2014 >5 \u2192 Critical' : (flags.diskErrorsLow ? ' \u2014 1-5 \u2192 Repair' : ' \u2014 none')), flags.diskErrorsHigh ? '#e74c3c' : '#e67e22')
+            + row2(!flags.highTemp, 'Max Drive Temp: ' + (d.smartTempMax!==null?d.smartTempMax+'\u00B0C':'\u2014') + (flags.highTemp ? ' \u2014 >55\u00B0C \u2192 Critical' : ' \u2014 within range'), '#e74c3c')
+            + row2(!flags.batteryCritical, d.isLaptop ? ('Battery: ' + (d.batteryRating||'Unknown') + (flags.batteryCritical ? ' \u2014 Critical/Poor \u2192 Repair' : ' \u2014 healthy')) : 'Battery: N/A \u2014 Desktop', '#e67e22')
+            + (function() {
+                const isOld = (d.storageType||'').toUpperCase().includes('HDD') || ((d.storageType||'').toUpperCase().includes('SATA') && !(d.storageType||'').toUpperCase().includes('NVME'));
+                const label = d.platform==='macos' ? ' \u2014 not assessed for MacBooks'
+                  : flags.slowStorageType ? ' \u2014 below NVMe with elevated disk queue (' + (d.diskQueue||0) + ') \u2192 Upgrade'
+                  : isOld ? ' \u2014 below NVMe, but queue healthy (' + (d.diskQueue||0) + ')'
+                  : ' \u2014 NVMe/Apple SSD';
+                return row2(!flags.slowStorageType, 'Storage Type: ' + (d.storageType||'Unknown') + label, '#d9822b');
+              })()
+            + row2(!flags.storageSpaceLow, 'Storage Space Used: ' + maxDiskStr + (flags.storageSpaceLow ? ' \u2014 \u226590% full \u2192 Upgrade' : ' \u2014 healthy headroom'), '#d9822b')
+            + (triggers.length ? '<div style="margin-top:10px;font-size:11px;color:#7f8c8d"><b>Triggered by:</b> ' + triggers.join(' &middot; ') + '</div>' : '')
+            + '</div>';
+        })()
+      + '<div style="font-size:13px;font-weight:700;color:#1a237e;margin:0 0 8px;padding-bottom:6px;border-bottom:2px solid #e8eaf0">&#x1F9EB; SMART Drive Health</div>'
+      + '<div style="background:' + (d.smartFailurePredicted||d.smartOverall==='Failed'?'#fff5f5':d.smartOverall==='Warning'?'#fffaf0':'#f8f9ff') + ';border-radius:8px;padding:12px 16px;margin-bottom:16px">'
+      + '<div class="dr2"><span class="dk">Overall Health</span><span class="dv" style="font-weight:700;color:' + (d.smartFailurePredicted||d.smartOverall==='Failed'?'#e74c3c':d.smartOverall==='Warning'?'#e67e22':d.smartOverall==='Healthy'?'#27ae60':'#7f8c8d') + '">' + (d.smartOverall||'Unknown') + '</span></div>'
+      + '<div class="dr2"><span class="dk">Failure Predicted</span><span class="dv" style="font-weight:700;color:' + (d.smartFailurePredicted?'#e74c3c':'#27ae60') + '">' + (d.smartFailurePredicted?'YES - Replace ASAP':'No') + '</span></div>'
+      + '<div class="dr2"><span class="dk">Realloc + Pending Sectors</span><span class="dv" style="color:' + (d.smartReallocTotal>0?'#e74c3c':'#27ae60') + ';font-weight:700">' + (d.smartReallocTotal>0?d.smartReallocTotal+' WARNING':'0 OK') + '</span></div>'
+      + '<div class="dr2"><span class="dk">Max Drive Temperature</span><span class="dv" style="color:' + (d.smartTempMax!==null&&d.smartTempMax>55?'#e74c3c':d.smartTempMax!==null&&d.smartTempMax>45?'#e67e22':'#27ae60') + '">' + (d.smartTempMax!==null?d.smartTempMax+'C'+(d.smartTempMax>55?' HOT':d.smartTempMax>45?' Warm':' OK'):'Not available') + '</span></div>'
+      + '<div class="dr2"><span class="dk">SSD Wear Level</span><span class="dv">' + (d.smartWearMin!==null?d.smartWearMin+'% worn':'Not applicable') + '</span></div>'
+      + '</div>'
+      + '<div style="font-size:13px;font-weight:700;color:#1a237e;margin:0 0 8px;padding-bottom:6px;border-bottom:2px solid #e8eaf0">&#x1F50B; Battery Health</div>'
+      + (d.isLaptop ? '<div style="background:' + (d.batteryRating==='Critical'||d.batteryRating==='Poor'?'#fff5f5':d.batteryRating==='Fair'?'#fffaf0':'#f8f9ff') + ';border-radius:8px;padding:12px 16px;margin-bottom:16px">'
+        + '<div class="dr2"><span class="dk">Health</span><span class="dv" style="font-weight:700;color:' + (d.batteryRating==='Good'?'#27ae60':d.batteryRating==='Fair'?'#e67e22':'#e74c3c') + '">' + (d.batteryHealthPct!==null?d.batteryHealthPct+'%':'-') + ' - ' + (d.batteryRating||'Unknown') + '</span></div>'
+        + '<div class="dr2"><span class="dk">Status</span><span class="dv">' + (d.batteryStatus||'-') + '</span></div>'
+        + '<div class="dr2"><span class="dk">Current Charge</span><span class="dv">' + (d.batteryCharge!==null?d.batteryCharge+'%':'-') + '</span></div>'
+        + '<div class="dr2"><span class="dk">Cycle Count</span><span class="dv">' + (d.batteryCycles!==null?d.batteryCycles:'-') + '</span></div>'
+        + '<div class="dr2"><span class="dk">Assessment</span><span class="dv" style="font-size:11px;color:' + (d.batteryRating==='Good'?'#27ae60':d.batteryRating==='Fair'?'#e67e22':'#e74c3c') + '">' + (d.batteryRating==='Good'?'No action needed':d.batteryRating==='Fair'?'Replace 6-12 months':d.batteryRating==='Poor'?'Replace within 3 months':d.batteryRating==='Critical'?'Replace immediately':d.batteryRating==='Not Detected'?'Run powercfg /batteryreport':'-') + '</span></div>'
+        + '</div>'
+        : '<div style="background:#f8f9fa;border-radius:8px;padding:10px 16px;margin-bottom:16px;color:#7f8c8d;font-size:12px">N/A — Desktop device. Battery health check not applicable.</div>')
+      + '<div style="font-size:13px;font-weight:700;color:#1a237e;margin:0 0 10px;padding-bottom:6px;border-bottom:2px solid #e8eaf0">Detected Applications</div>'
+      + '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:18px">' + procs + '</div>'
+      + '<div style="font-size:13px;font-weight:700;color:#1a237e;margin:0 0 10px;padding-bottom:6px;border-bottom:2px solid #e8eaf0">Crash & Failure Events (Last 30 Days)</div>'
+      + '<div style="overflow-x:auto;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.07)"><table style="width:100%;border-collapse:collapse;background:#fff;font-size:12px"><thead><tr style="background:#1a237e"><th style="color:#fff;padding:8px 10px;text-align:left;font-size:11px">Time</th><th style="color:#fff;padding:8px 10px;text-align:left;font-size:11px">Category</th><th style="color:#fff;padding:8px 10px;text-align:left;font-size:11px">Source</th></tr></thead><tbody>' + crashes + '</tbody></table></div>'
+      + '</div>';
+  }).join('');
+
+  // Devices with Error Types — grouped by action category
+  const replaceDevs2 = devices.filter(d=>d.actionCategory==='REPLACE');
+  const repairDevs2  = devices.filter(d=>d.actionCategory==='REPAIR');
+  const upgradeDevs2 = devices.filter(d=>d.actionCategory==='UPGRADE');
+  function deviceLine2(d) {
+    const stack = d.isCriticalStack ? ' <span style="font-size:10px;font-weight:700;background:#c0392b;color:#fff;padding:2px 6px;border-radius:8px;margin-left:4px">\u26A0\uFE0F CRITICAL \u2014 MULTIPLE ISSUES</span>' : '';
+    return '<b>'+d.pcName+'</b>'+stack+' \u2014 '+((d.actionTriggers||[]).join(', ')||'No issues detected');
+  }
+  const recs=[];
+  if (replaceDevs2.length) recs.push({c:'#e74c3c',i:'❌',t:'Needs Replacement — '+replaceDevs2.length+' Device(s)',
+    b:'Cannot be resolved by repair or upgrade alone \u2014 procure replacements.<br>'+replaceDevs2.map(deviceLine2).join('<br>')});
+  if (repairDevs2.length) recs.push({c:'#e67e22',i:'🔧',t:'Needs Repair — '+repairDevs2.length+' Device(s)',
+    b:'Component-level fix required \u2014 device otherwise viable.<br>'+repairDevs2.map(deviceLine2).join('<br>')});
+  if (upgradeDevs2.length) recs.push({c:'#d9822b',i:'⬆️',t:'Needs Upgrade — '+upgradeDevs2.length+' Device(s)',
+    b:'Performance headroom issue \u2014 device otherwise viable.<br>'+upgradeDevs2.map(deviceLine2).join('<br>')});
+  if(!recs.length)        recs.push({c:'#27ae60',i:'✅',t:'Endpoints Are in Good Health',                                                                  b:'All devices within acceptable thresholds. Re-evaluate in 3 months.'});
+  const recsHtml = recs.map(r=>'<div style="background:#fff;border-left:4px solid '+r.c+';border-radius:0 8px 8px 0;padding:12px 16px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.06)"><div style="font-weight:700;color:'+r.c+';margin-bottom:4px">'+r.i+' '+r.t+'</div><div style="font-size:12px;color:#444;line-height:1.6">'+r.b+'</div></div>').join('');
+
+  // Component Replacement & Upgrade Plan — grouped by PART, not by device.
+  // Build a per-device map of {component -> action} first, then derive both
+  // the per-component groups and the "multiple components" view from it.
+  const compIcons2 = { CPU: '🧠', RAM: '💾', Storage: '🗄️', Battery: '🔋' };
+  const deviceComponentMap2 = devices.map(function(d) {
+    var fl = d.actionFlags || {};
+    var parts = {};
+    if (fl.cpuEOL) parts.CPU = 'Replace';
+    if (fl.ramCriticalReplaceTier) parts.RAM = 'Replace';
+    else if (fl.ramCriticalUpgradeTier) parts.RAM = 'Upgrade';
+    if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.slowStorageType) parts.Storage = 'Replace';
+    else if (fl.diskErrorsLow || fl.storageSpaceLow) parts.Storage = 'Upgrade';
+    if (fl.batteryCritical) parts.Battery = 'Repair';
+    return { device: d, parts: parts };
+  });
+
+  const compGroups2 = {
+    cpu:     { label: 'CPU',           icon: compIcons2.CPU,     replace: [], upgrade: [] },
+    ram:     { label: 'RAM',           icon: compIcons2.RAM,     replace: [], upgrade: [] },
+    storage: { label: 'Storage Drive', icon: compIcons2.Storage, replace: [], upgrade: [] },
+    battery: { label: 'Battery',       icon: compIcons2.Battery, replace: [], upgrade: [] },
+  };
+  deviceComponentMap2.forEach(function(entry) {
+    var d = entry.device, parts = entry.parts;
+    if (parts.CPU === 'Replace') compGroups2.cpu.replace.push(d.pcName);
+    if (parts.RAM === 'Replace') compGroups2.ram.replace.push(d.pcName);
+    else if (parts.RAM === 'Upgrade') compGroups2.ram.upgrade.push(d.pcName);
+    if (parts.Storage === 'Replace') compGroups2.storage.replace.push(d.pcName);
+    else if (parts.Storage === 'Upgrade') compGroups2.storage.upgrade.push(d.pcName);
+    if (parts.Battery === 'Repair') compGroups2.battery.upgrade.push(d.pcName);
+  });
+  const compCards2 = Object.values(compGroups2)
+    .filter(function(g){ return g.replace.length || g.upgrade.length; })
+    .map(function(g) {
+      var replaceList = g.replace.length ? '<div style="margin-top:6px"><b style="color:#e74c3c">❌ Replace (' + g.replace.length + '):</b> ' + g.replace.join(', ') + '</div>' : '';
+      var upgradeList = g.upgrade.length ? '<div style="margin-top:6px"><b style="color:#e67e22">🔧 Repair/Upgrade (' + g.upgrade.length + '):</b> ' + g.upgrade.join(', ') + '</div>' : '';
+      return '<div style="background:#fff;border-left:4px solid #1a237e;border-radius:0 8px 8px 0;padding:12px 16px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.06)"><div style="font-weight:700;color:#1a237e;margin-bottom:4px">' + g.icon + ' ' + g.label + ' — ' + (g.replace.length + g.upgrade.length) + ' device(s) affected</div><div style="font-size:12px;color:#444;line-height:1.6">' + replaceList + upgradeList + '</div></div>';
+    });
+  const componentPlanHtml = compCards2.length ? compCards2.join('')
+    : '<div style="background:#fff;border-left:4px solid #27ae60;border-radius:0 8px 8px 0;padding:12px 16px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.06)"><div style="font-weight:700;color:#27ae60;margin-bottom:4px">✅ No Component-Level Issues</div><div style="font-size:12px;color:#444;line-height:1.6">No CPU, RAM, storage, or battery issues detected across the fleet.</div></div>';
+
+  // Devices Needing 2+ Components Replaced or Upgraded
+  const multiCompDevices2 = deviceComponentMap2
+    .filter(function(entry){ return Object.keys(entry.parts).length >= 2; })
+    .sort(function(a,b){ return Object.keys(b.parts).length - Object.keys(a.parts).length; });
+  const multiComponentPlanHtml = multiCompDevices2.length
+    ? multiCompDevices2.map(function(entry) {
+        var d = entry.device, parts = entry.parts;
+        var partList = Object.keys(parts).map(function(comp) {
+          var action = parts[comp];
+          var color = action === 'Replace' ? '#e74c3c' : '#e67e22';
+          return '<span style="display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700;background:' + color + '15;color:' + color + ';border:1px solid ' + color + '">' + compIcons2[comp] + ' ' + comp + ': ' + action + '</span>';
+        }).join('');
+        var catBadge = d.actionCategory === 'REPLACE' ? '❌ REPLACE' : d.actionCategory === 'REPAIR' ? '🔧 REPAIR' : '⬆️ UPGRADE';
+        return '<div style="background:#fff;border-left:4px solid #e74c3c;border-radius:0 8px 8px 0;padding:12px 16px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.06)"><div style="font-weight:700;color:#1a237e;margin-bottom:4px">' + d.pcName + ' <span style="font-size:11px;font-weight:600;color:#7f8c8d">— ' + Object.keys(parts).length + ' components affected · Overall: ' + catBadge + '</span></div><div style="font-size:12px;color:#444;line-height:1.6">' + partList + '</div></div>';
+      }).join('')
+    : '<div style="background:#fff;border-left:4px solid #27ae60;border-radius:0 8px 8px 0;padding:12px 16px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,.06)"><div style="font-weight:700;color:#27ae60;margin-bottom:4px">✅ No Devices With Multiple Component Issues</div><div style="font-size:12px;color:#444;line-height:1.6">Every flagged device has at most one component needing work.</div></div>';
+
+  const html = '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<title>Aava Global Endpoint Health Report \u2014 ' + dateStr + '</title>\n<style>\n*{box-sizing:border-box;margin:0;padding:0}body{font-family:\'Segoe UI\',Arial,sans-serif;background:#f0f2f7;color:#2c3e50;font-size:13px}.topbar{background:#1a237e;color:#fff;padding:14px 28px;display:flex;justify-content:space-between;align-items:center}.topbar h1{font-size:18px;font-weight:700}.meta{font-size:11px;opacity:.75;text-align:right}.body{padding:22px 28px;max-width:1400px;margin:0 auto}.kpi-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px;margin-bottom:20px}.kpi{background:#fff;border-radius:10px;padding:12px 14px;box-shadow:0 1px 4px rgba(0,0,0,.07)}.kv{font-size:26px;font-weight:800}.kl{font-size:11px;color:#7f8c8d;margin-top:2px}.st{font-size:14px;font-weight:700;color:#1a237e;border-bottom:2px solid #e8eaf6;padding-bottom:6px;margin:20px 0 12px}.fit-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}.fc{background:#fff;border-radius:10px;padding:14px 16px;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.07)}.fv{font-size:28px;font-weight:800}.fl{font-size:11px;color:#7f8c8d;margin-top:3px}table{width:100%;border-collapse:collapse;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.07);margin-bottom:18px}thead th{background:#1a237e;color:#fff;padding:9px 8px;font-size:11px;text-align:left;font-weight:600;white-space:nowrap;cursor:pointer;user-select:none}thead th:hover{background:#283593}th.asc::after{content:\' \u2191\'}th.desc::after{content:\' \u2193\'}td{padding:7px 8px;border-bottom:1px solid #f0f2f5;vertical-align:middle}tr:last-child td{border:none}.dr{cursor:pointer}.dr:hover td{background:#f0f4ff}.dr2{display:flex;justify-content:space-between;align-items:flex-start;padding:5px 0;border-bottom:1px solid #eef0f8;font-size:12px}.dr2:last-child{border:none}.dk{color:#7f8c8d}.dv{text-align:right;max-width:55%}@media print{body{background:#fff}thead th{-webkit-print-color-adjust:exact;print-color-adjust:exact}.back-btn{display:none}table{page-break-inside:avoid}}\n</style>\n</head>\n<body>\n'
+    + '<div class="topbar"><div><h1>Aava Global Endpoint Health Report</h1><div style="font-size:11px;opacity:.7;margin-top:2px">IT Infrastructure \u00B7 Windows &amp; macOS Assessment \u00B7 ' + dateStr + ' ' + timeStr + '</div></div><div class="meta">' + total + ' Devices Assessed<br>' + pass + ' PASS \u00B7 ' + attn + ' Attention \u00B7 ' + fail + ' FAIL<br><span style="font-size:10px;opacity:.8">' + macCnt + ' macOS \u00B7 ' + winCnt + ' Windows</span></div></div>\n'
+    + '<div class="body">\n'
+    + '<div id="fleet">\n'
+    + '<div id="fltr" style="display:none;background:#e8eaf6;color:#1a237e;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:600;margin-bottom:8px"></div>'
+    + '<div class="kpi-grid">'
+    + '<div class="kpi"><div class="kv" style="color:#1a237e">' + total + '</div><div class="kl">Total Devices</div></div>'
+    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(1)"><div class="kv" style="color:' + (catReplace2>0?'#c0392b':'#27ae60') + '">' + catReplace2 + '</div><div class="kl">\u274C Needs Replacement</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
+    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(2)"><div class="kv" style="color:' + (catRepair2>0?'#e74c3c':'#27ae60') + '">' + catRepair2 + '</div><div class="kl">\uD83D\uDD27 Needs Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
+    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(3)"><div class="kv" style="color:' + (catUpgrade2>0?'#d9822b':'#27ae60') + '">' + catUpgrade2 + '</div><div class="kl">\u2B06\uFE0F Needs Upgrade</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
+    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(4)"><div class="kv" style="color:#27ae60">' + catHealthy2 + '</div><div class="kl">\u2705 Healthy</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
+    + '<div class="kpi"><div class="kv" style="color:#1a237e">' + avgScore + '</div><div class="kl">Avg Fitness Score</div></div>'
+    + '<div class="kpi"><div class="kv" style="color:#1a237e">' + laptopCnt + ' / ' + desktopCnt + ' / ' + macbookCnt + '</div><div class="kl">Laptops / Desktops / MacBooks</div></div>'
+    + (criticalStackCount2>0 ? '<div class="kpi" style="cursor:pointer" onclick="applyFilter(5)"><div class="kv" style="color:#c0392b">' + criticalStackCount2 + '</div><div class="kl">\u26A0\uFE0F Critical — Multiple Issues</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>' : '')
+    + '</div>\n'
+    + '<div class="st">All Devices \u2014 Click any row for full device details</div>\n'
+    + '<table id="dt"><thead><tr>'
+    + '<th onclick="srt(0)">Device</th><th onclick="srt(1)">Age</th><th onclick="srt(2)">OS</th><th onclick="srt(3)">RAM</th><th onclick="srt(4)">CPU %</th><th onclick="srt(5)">Disk Queue</th><th onclick="srt(6)">Disk Errors</th><th onclick="srt(7)">Power Outages</th><th onclick="srt(8)">Low Mem</th><th onclick="srt(9)">Device Type</th><th onclick="srt(10)">SMART</th><th onclick="srt(11)">Battery</th><th onclick="srt(12)">Fitness</th><th onclick="srt(13)">2-Year Rating</th><th onclick="srt(14)">Action</th><th onclick="srt(15)">Verdict</th><th></th>'
+    + '</tr></thead><tbody>' + rowsHtml + '</tbody></table>\n'
+    + '<div class="st">Devices with Error Types</div>\n'
+    + recsHtml
+    + '<div class="st">Component Replacement &amp; Upgrade Plan</div>\n'
+    + componentPlanHtml
+    + '<div class="st">Devices Needing 2+ Components Replaced or Upgraded</div>\n'
+    + multiComponentPlanHtml
+    + '<div style="text-align:center;color:#7f8c8d;font-size:11px;padding:18px;border-top:1px solid #e8eaf6;margin-top:20px">Aava Global Endpoint Health Report \u00B7 ' + dateStr + ' ' + timeStr + ' \u00B7 ' + total + ' devices (' + macCnt + ' macOS, ' + winCnt + ' Windows) \u00B7 Hardware-only scoring</div>'
+    + '</div>\n'
+    + detailPanels
+    + '</div>\n'
+    + '<script>\n'
+    + 'var sc=-1,sa=true,activeF=null;\n'
+    + 'var allDevices=' + JSON.stringify(devices) + ';\n'
+    + 'var kpiFilters=[null,function(d){return d.actionCategory==="REPLACE";},function(d){return d.actionCategory==="REPAIR";},function(d){return d.actionCategory==="UPGRADE";},function(d){return d.actionCategory==="HEALTHY";},function(d){return !!d.isCriticalStack;}];\n'
+    + 'function applyFilter(fi){var fn=kpiFilters[fi]||null;if(activeF===fi){activeF=null;fn=null;}else{activeF=fi;}var rows=document.querySelectorAll("#dt tbody tr");var shown=0;rows.forEach(function(r){if(!fn){r.style.display="";}else{var idx=parseInt(r.getAttribute("data-idx"));var d=allDevices[idx];var show=d&&fn(d);r.style.display=show?"":"none";if(show)shown++;}});var lbl=document.getElementById("fltr");if(lbl){lbl.textContent=fn?shown+" device(s) shown \u2014 click the same card again to clear filter":"";lbl.style.display=fn?"":"none";}}\n'
+    + 'function showFleetPanel(){document.getElementById("fleet").style.display="";document.querySelectorAll("[id^=dv]").forEach(function(e){e.style.display="none";});window.scrollTo(0,0);}\n'
+    + 'function openDev(i){document.getElementById("fleet").style.display="none";document.querySelectorAll("[id^=dv]").forEach(function(e){e.style.display="none";});var el=document.getElementById("dv"+i);if(el)el.style.display="";window.scrollTo(0,0);}\n'
+    + 'function srt(col){var tb=document.querySelector("#dt tbody");var rows=Array.from(tb.querySelectorAll("tr"));var ths=document.querySelectorAll("#dt thead th");ths.forEach(function(th){th.className="";});if(sc===col){sa=!sa;}else{sc=col;sa=true;}ths[col].className=sa?"asc":"desc";var keys=["data-pc","data-age","data-os","data-ram","data-cpu","data-dq","data-disk","data-bsod","data-lowmem","data-devtype","data-smart","data-bat","data-score","data-twoyear","data-action","data-verdict"];rows.sort(function(a,b){var av=a.getAttribute(keys[col])||"";var bv=b.getAttribute(keys[col])||"";var an=parseFloat(av),bn=parseFloat(bv);var r=(!isNaN(an)&&!isNaN(bn))?an-bn:av.localeCompare(bv);return sa?r:-r;});rows.forEach(function(r){tb.appendChild(r);});}\n'
+    + '<\/script>\n'
+    + '</body>\n</html>';
+
+  const blob = new Blob([html], {type:'text/html;charset=utf-8'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  alert('Downloaded: ' + filename + '\n\n' + total + ' devices · Avg Score: ' + avgScore + '\n\nSingle file — sortable table, clickable device details.');
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════════════════
+showEmpty();
+</script>
+</body>
+</html>
