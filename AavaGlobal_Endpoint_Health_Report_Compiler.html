@@ -1216,19 +1216,14 @@ function classifyDeviceAction(d) {
     cpuEOL = !!(d.eolFlags && d.eolFlags.cpuBelowGen9); // fallback when generation couldn't be parsed
   }
 
-  // RAM ≥85% utilised: completely ignored for MacBooks (unified memory architecture
-  // behaves differently from Windows RAM — not a comparable signal). For Windows
-  // PCs/laptops, RAM pressure alone is normal and does NOT warrant Replace — it only
-  // counts as a Replace-tier signal when paired with an already-EOL CPU (a genuinely
-  // old, maxed-out machine). A healthy-CPU device with high RAM usage is flagged at
-  // the lighter Upgrade tier instead ("RAM headroom tight, consider upgrade").
-  const ramHighUsage          = !isMac && d.ramUsedPct >= 85;
-  const ramCriticalReplaceTier = ramHighUsage && cpuEOL;
-  const ramCriticalUpgradeTier = ramHighUsage && !cpuEOL;
   const diskSmartCritical = d.smartOverall === 'Failed' || d.smartFailurePredicted;
   const diskErrorsHigh    = !diskSmartCritical && (d.diskErr || 0) > 5;
   const highTemp          = d.smartTempMax !== null && d.smartTempMax > 55;
   const diskErrorsLow     = !diskSmartCritical && !diskErrorsHigh && (d.diskErr || 0) >= 1 && (d.diskErr || 0) <= 5;
+  // RAM ≥85% utilised: completely ignored for MacBooks (unified memory architecture
+  // behaves differently from Windows RAM — not a comparable signal). Never a Replace
+  // signal regardless of CPU — caps out at Upgrade.
+  const ramHighUsage      = !isMac && d.ramUsedPct >= 85;
   // App crashes intentionally excluded from classification — not component-specific
   // (OS/software-layer signal, doesn't map to a hardware fix). Still shown as
   // informational data in device detail panels and exports.
@@ -1244,70 +1239,50 @@ function classifyDeviceAction(d) {
   const storageSpaceLow   = maxDiskUsagePct !== null && maxDiskUsagePct >= 90;
   const batteryCritical   = d.isLaptop && (d.batteryRating === 'Critical' || d.batteryRating === 'Poor');
 
-  // Stacking rule: 2+ simultaneous component-FAILURE signals escalate to REPLACE.
-  // Genuine hardware-failure/performance indicators count here: disk errors,
-  // critical battery, RAM-critical-with-EOL-CPU, and an old-type drive that is
-  // ALSO showing an elevated queue (real evidence it's struggling, not just a
-  // label). Storage SPACE (≥90% full) is still excluded — that's solvable by
-  // freeing up space, not a sign of failing/struggling hardware.
-  const stackable = [ramCriticalReplaceTier, diskErrorsLow, batteryCritical, slowStorageType];
-  const stackCount = stackable.filter(Boolean).length;
-  const stacked = stackCount >= 2;
+  // ═══════════════════════════════════════════════════════════════════════
+  // REPLACE IS CPU-ONLY. RAM/storage/battery never trigger Replace by
+  // themselves — they only ever escalate as far as Hardware/Software Repair
+  // or Upgrade. No stacking escalation either: even multiple simultaneous
+  // RAM/storage/battery failures on a CPU-healthy device stay below Replace.
+  // ═══════════════════════════════════════════════════════════════════════
+  let category, triggers, isCriticalStack = false, repairType = null;
 
-  const replaceTriggers = [];
-  if (cpuEOL)                  replaceTriggers.push('CPU end-of-life');
-  if (ramCriticalReplaceTier)  replaceTriggers.push('RAM ≥85% utilised (CPU also EOL)');
-  if (diskSmartCritical)       replaceTriggers.push('SMART failure/predicted');
-  if (diskErrorsHigh)          replaceTriggers.push('Disk errors >5');
-  if (highTemp)                replaceTriggers.push('Drive temp >55°C');
-
-  const repairTriggers = [];
-  if (diskErrorsLow)   repairTriggers.push('Disk errors (1-5)');
-  if (batteryCritical) repairTriggers.push('Battery Critical/Poor');
-
-  const upgradeTriggers = [];
-  if (slowStorageType)         upgradeTriggers.push('Storage type below NVMe with elevated disk queue');
-  if (storageSpaceLow)         upgradeTriggers.push('Storage space ≥90% full');
-  if (ramCriticalUpgradeTier)  upgradeTriggers.push('RAM ≥85% utilised — headroom tight, consider upgrade');
-
-  let category, triggers, isCriticalStack = false;
-  if (replaceTriggers.length || stacked) {
+  if (cpuEOL) {
     category = 'REPLACE';
-    const stackedLabels = [];
-    if (stacked) {
-      if (ramCriticalReplaceTier) stackedLabels.push('RAM ≥85% utilised (CPU also EOL)');
-      if (diskErrorsLow)          stackedLabels.push('Disk errors (1-5)');
-      if (batteryCritical)        stackedLabels.push('Battery Critical/Poor');
-      if (slowStorageType)        stackedLabels.push('Storage type below NVMe with elevated disk queue');
-    }
-    triggers = Array.from(new Set([...replaceTriggers, ...(stacked ? stackedLabels : [])]));
-    isCriticalStack = stacked && !replaceTriggers.length; // escalated purely by stacking, not a single severe issue
-  } else if (repairTriggers.length) {
-    category = 'REPAIR';
-    triggers = repairTriggers;
-  } else if (upgradeTriggers.length) {
-    category = 'UPGRADE';
-    triggers = upgradeTriggers;
+    triggers = ['CPU end-of-life'];
   } else {
-    category = 'HEALTHY';
-    triggers = [];
-  }
+    // CPU is healthy — reshuffle every other signal into Repair/Upgrade tiers.
+    const hardwareRepairTriggers = [];
+    if (diskSmartCritical) hardwareRepairTriggers.push('SMART failure/predicted');
+    if (diskErrorsHigh)    hardwareRepairTriggers.push('Disk errors >5');
+    if (batteryCritical)   hardwareRepairTriggers.push('Battery Critical/Poor');
 
-  // Repair sub-type — only meaningful when category === 'REPAIR'.
-  // Software: disk errors (1-5) — try filesystem/driver-level fix (chkdsk, reseat
-  // cable, update firmware) before assuming the drive itself has failed; escalate
-  // to hardware (drive swap) if errors persist or climb past the >5 threshold.
-  // Hardware: battery Critical/Poor — no software fix exists, physical cell swap only.
-  let repairType = null;
-  if (category === 'REPAIR') {
-    const sw = diskErrorsLow;
-    const hw = batteryCritical;
-    repairType = (sw && hw) ? 'BOTH' : sw ? 'SOFTWARE' : hw ? 'HARDWARE' : null;
+    const softwareRepairTriggers = [];
+    if (diskErrorsLow) softwareRepairTriggers.push('Disk errors (1-5)');
+
+    const upgradeTriggers = [];
+    if (highTemp)                 upgradeTriggers.push('Drive temp >55°C');
+    if (slowStorageType)          upgradeTriggers.push('Storage type below NVMe with elevated disk queue');
+    if (storageSpaceLow)          upgradeTriggers.push('Storage space ≥90% full');
+    if (ramHighUsage)             upgradeTriggers.push('RAM ≥85% utilised — headroom tight, consider upgrade');
+
+    if (hardwareRepairTriggers.length || softwareRepairTriggers.length) {
+      category = 'REPAIR';
+      triggers = [...hardwareRepairTriggers, ...softwareRepairTriggers, ...upgradeTriggers];
+      repairType = (hardwareRepairTriggers.length && softwareRepairTriggers.length) ? 'BOTH'
+        : hardwareRepairTriggers.length ? 'HARDWARE' : 'SOFTWARE';
+    } else if (upgradeTriggers.length) {
+      category = 'UPGRADE';
+      triggers = upgradeTriggers;
+    } else {
+      category = 'HEALTHY';
+      triggers = [];
+    }
   }
 
   return {
     category, triggers, isCriticalStack, repairType,
-    flags: { cpuEOL, ramCriticalReplaceTier, ramCriticalUpgradeTier, diskSmartCritical, diskErrorsHigh, highTemp, diskErrorsLow, slowStorageType, storageSpaceLow, batteryCritical },
+    flags: { cpuEOL, ramHighUsage, diskSmartCritical, diskErrorsHigh, highTemp, diskErrorsLow, slowStorageType, storageSpaceLow, batteryCritical },
     maxDiskUsagePct
   };
 }
@@ -1532,10 +1507,17 @@ function buildFleetReport() {
     const fl = d.actionFlags || {};
     const parts = {};
     if (fl.cpuEOL) parts.CPU = 'Replace';
-    if (fl.ramCriticalReplaceTier) parts.RAM = 'Replace';
-    else if (fl.ramCriticalUpgradeTier) parts.RAM = 'Upgrade';
-    if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.slowStorageType) parts.Storage = 'Replace';
-    else if (fl.diskErrorsLow || fl.storageSpaceLow) parts.Storage = 'Upgrade';
+    if (fl.ramHighUsage) parts.RAM = 'Upgrade';
+    if (fl.cpuEOL) {
+      // Whole device already Replace via CPU — storage issues ride along as Replace too.
+      if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.highTemp || fl.slowStorageType) parts.Storage = 'Replace';
+      else if (fl.diskErrorsLow || fl.storageSpaceLow) parts.Storage = 'Upgrade';
+    } else {
+      // CPU healthy — storage issues cap out at Repair (hardware) or Upgrade, never Replace.
+      if (fl.diskSmartCritical || fl.diskErrorsHigh) parts.Storage = 'Repair';
+      else if (fl.highTemp || fl.slowStorageType || fl.storageSpaceLow) parts.Storage = 'Upgrade';
+      else if (fl.diskErrorsLow) parts.Storage = 'Repair';
+    }
     if (fl.batteryCritical) parts.Battery = 'Repair';
     return { device: d, parts };
   });
@@ -1551,7 +1533,7 @@ function buildFleetReport() {
     if (parts.RAM === 'Replace') compGroups.ram.replace.push(device.pcName);
     else if (parts.RAM === 'Upgrade') compGroups.ram.upgrade.push(device.pcName);
     if (parts.Storage === 'Replace') compGroups.storage.replace.push(device.pcName);
-    else if (parts.Storage === 'Upgrade') compGroups.storage.upgrade.push(device.pcName);
+    else if (parts.Storage === 'Upgrade' || parts.Storage === 'Repair') compGroups.storage.upgrade.push(device.pcName);
     if (parts.Battery === 'Repair') compGroups.battery.upgrade.push(device.pcName);
   });
 
@@ -1774,17 +1756,17 @@ function buildDeviceDetail(d) {
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex-wrap:wrap;gap:8px">
           <div>
             <div style="font-size:14px;font-weight:800;color:${catColor}">${catMsg}</div>
-            <div style="font-size:11px;color:var(--muted);margin-top:3px">CPU floor: ${cpuFloorLabel} · RAM: ≥85% used + CPU EOL → Critical (Replace); ≥85% used + healthy CPU → Upgrade; ignored for MacBooks · Storage critical: SMART failed or >5 disk errors or >55°C · Repair: 1-5 disk errors or critical/poor battery · Upgrade: storage below NVMe AND disk queue ≥2, or disk ≥90% full · Stacking (2+ component-failure signals → Replace) counts disk errors, battery, RAM-with-EOL-CPU, and storage-type-with-elevated-queue — never disk space alone</div>
+            <div style="font-size:11px;color:var(--muted);margin-top:3px">Replace is CPU-only: ${cpuFloorLabel} → Replace, regardless of all other signals. With CPU healthy: SMART failed or >5 disk errors → Hardware Repair; 1-5 disk errors → Software Repair; battery Critical/Poor → Hardware Repair; drive >55°C, storage below NVMe with elevated queue, disk ≥90% full, or RAM ≥85% used → Upgrade. No stacking escalation when CPU is healthy.</div>
           </div>
           <div style="font-size:11px;font-weight:700;padding:4px 12px;border-radius:20px;background:${catColor};color:#fff">${catIcon} ${cat}${d.isCriticalStack ? ' ⚠️' : ''}</div>
         </div>
-        ${row(!flags.cpuEOL, 'CPU: ' + cpuGenLabel + (flags.cpuEOL ? ' — ' + cpuFloorLabel + ' → End of Life' : ' — above floor'), '#e74c3c')}
+        ${row(!flags.cpuEOL, 'CPU: ' + cpuGenLabel + (flags.cpuEOL ? ' — ' + cpuFloorLabel + ' → End of Life (Replace)' : ' — above floor'), '#e74c3c')}
         ${d.platform === 'macos'
           ? row(true, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used — not assessed for MacBooks (unified memory)', '#e74c3c')
-          : row(!flags.ramCriticalReplaceTier && !flags.ramCriticalUpgradeTier, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramCriticalReplaceTier ? ' — ≥85% + CPU EOL → Critical' : flags.ramCriticalUpgradeTier ? ' — ≥85%, CPU healthy → Upgrade' : ' — healthy headroom'), flags.ramCriticalReplaceTier ? '#e74c3c' : '#d9822b')}
-        ${row(!flags.diskSmartCritical, 'Storage SMART: ' + (d.smartOverall||'Unknown') + (flags.diskSmartCritical ? ' — Failed/Predicted → Critical' : ' — healthy'), '#e74c3c')}
-        ${row(!flags.diskErrorsHigh, 'Disk Errors (30d): ' + (d.diskErr||0) + (flags.diskErrorsHigh ? ' — >5 → Critical' : (flags.diskErrorsLow ? ' — 1-5 → Repair' : ' — none')), flags.diskErrorsHigh ? '#e74c3c' : '#e67e22')}
-        ${row(!flags.highTemp, 'Max Drive Temp: ' + (d.smartTempMax!==null?d.smartTempMax+'°C':'—') + (flags.highTemp ? ' — >55°C → Critical' : ' — within range'), '#e74c3c')}
+          : row(!flags.ramHighUsage, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramHighUsage ? ' — ≥85% used → Upgrade' : ' — healthy headroom'), '#d9822b')}
+        ${row(!flags.diskSmartCritical, 'Storage SMART: ' + (d.smartOverall||'Unknown') + (flags.diskSmartCritical ? (flags.cpuEOL ? ' — Failed/Predicted → Critical' : ' — Failed/Predicted → Hardware Repair') : ' — healthy'), '#e74c3c')}
+        ${row(!flags.diskErrorsHigh, 'Disk Errors (30d): ' + (d.diskErr||0) + (flags.diskErrorsHigh ? (flags.cpuEOL ? ' — >5 → Critical' : ' — >5 → Hardware Repair') : (flags.diskErrorsLow ? ' — 1-5 → Software Repair' : ' — none')), flags.diskErrorsHigh ? '#e74c3c' : '#e67e22')}
+        ${row(!flags.highTemp, 'Max Drive Temp: ' + (d.smartTempMax!==null?d.smartTempMax+'°C':'—') + (flags.highTemp ? (flags.cpuEOL ? ' — >55°C → Critical' : ' — >55°C → Upgrade') : ' — within range'), '#e74c3c')}
         ${row(!flags.batteryCritical, d.isLaptop ? ('Battery: ' + (d.batteryRating||'Unknown') + (flags.batteryCritical ? ' — Critical/Poor → Repair' : ' — healthy')) : 'Battery: N/A — Desktop', '#e67e22')}
         ${(function() {
           const isOld = (d.storageType||'').toUpperCase().includes('HDD') || ((d.storageType||'').toUpperCase().includes('SATA') && !(d.storageType||'').toUpperCase().includes('NVME'));
@@ -2179,16 +2161,16 @@ function snapshotHTML() {
             + '<div style="background:' + catBg + ';border:2px solid ' + catColor + ';border-radius:10px;padding:14px;margin-bottom:16px">'
             + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">'
             + '<div><div style="font-size:13px;font-weight:800;color:' + catColor + '">' + catMsg + '</div>'
-            + '<div style="font-size:11px;color:#7f8c8d;margin-top:2px">CPU floor: ' + cpuFloorLabel + ' &middot; RAM: &ge;85% used + CPU EOL &rarr; Critical (Replace); &ge;85% used + healthy CPU &rarr; Upgrade; ignored for MacBooks &middot; Storage critical: SMART failed, &gt;5 disk errors, or &gt;55&deg;C &middot; Repair: 1-5 disk errors or critical/poor battery &middot; Upgrade: storage below NVMe AND disk queue &ge;2, or disk &ge;90% full &middot; Stacking (2+ component-failure signals &rarr; Replace) counts disk errors, battery, RAM-with-EOL-CPU, and storage-type-with-elevated-queue &mdash; never disk space alone</div></div>'
+            + '<div style="font-size:11px;color:#7f8c8d;margin-top:2px">Replace is CPU-only: ' + cpuFloorLabel + ' &rarr; Replace, regardless of all other signals. With CPU healthy: SMART failed or &gt;5 disk errors &rarr; Hardware Repair; 1-5 disk errors &rarr; Software Repair; battery Critical/Poor &rarr; Hardware Repair; drive &gt;55&deg;C, storage below NVMe with elevated queue, disk &ge;90% full, or RAM &ge;85% used &rarr; Upgrade. No stacking escalation when CPU is healthy.</div></div>'
             + '<div style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:20px;background:' + catColor + ';color:#fff">' + catIcon + ' ' + cat + (d.isCriticalStack?' \u26A0\uFE0F':'') + '</div>'
             + '</div>'
-            + row2(!flags.cpuEOL, 'CPU: ' + cpuGenLabel + (flags.cpuEOL ? ' \u2014 ' + cpuFloorLabel + ' \u2192 End of Life' : ' \u2014 above floor'), '#e74c3c')
+            + row2(!flags.cpuEOL, 'CPU: ' + cpuGenLabel + (flags.cpuEOL ? ' \u2014 ' + cpuFloorLabel + ' \u2192 End of Life (Replace)' : ' \u2014 above floor'), '#e74c3c')
             + (d.platform === 'macos'
                 ? row2(true, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used \u2014 not assessed for MacBooks (unified memory)', '#e74c3c')
-                : row2(!flags.ramCriticalReplaceTier && !flags.ramCriticalUpgradeTier, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramCriticalReplaceTier ? ' \u2014 \u226585% + CPU EOL \u2192 Critical' : flags.ramCriticalUpgradeTier ? ' \u2014 \u226585%, CPU healthy \u2192 Upgrade' : ' \u2014 healthy headroom'), flags.ramCriticalReplaceTier ? '#e74c3c' : '#d9822b'))
-            + row2(!flags.diskSmartCritical, 'Storage SMART: ' + (d.smartOverall||'Unknown') + (flags.diskSmartCritical ? ' \u2014 Failed/Predicted \u2192 Critical' : ' \u2014 healthy'), '#e74c3c')
-            + row2(!flags.diskErrorsHigh, 'Disk Errors (30d): ' + (d.diskErr||0) + (flags.diskErrorsHigh ? ' \u2014 >5 \u2192 Critical' : (flags.diskErrorsLow ? ' \u2014 1-5 \u2192 Repair' : ' \u2014 none')), flags.diskErrorsHigh ? '#e74c3c' : '#e67e22')
-            + row2(!flags.highTemp, 'Max Drive Temp: ' + (d.smartTempMax!==null?d.smartTempMax+'\u00B0C':'\u2014') + (flags.highTemp ? ' \u2014 >55\u00B0C \u2192 Critical' : ' \u2014 within range'), '#e74c3c')
+                : row2(!flags.ramHighUsage, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramHighUsage ? ' \u2014 \u226585% used \u2192 Upgrade' : ' \u2014 healthy headroom'), '#d9822b'))
+            + row2(!flags.diskSmartCritical, 'Storage SMART: ' + (d.smartOverall||'Unknown') + (flags.diskSmartCritical ? (flags.cpuEOL ? ' \u2014 Failed/Predicted \u2192 Critical' : ' \u2014 Failed/Predicted \u2192 Hardware Repair') : ' \u2014 healthy'), '#e74c3c')
+            + row2(!flags.diskErrorsHigh, 'Disk Errors (30d): ' + (d.diskErr||0) + (flags.diskErrorsHigh ? (flags.cpuEOL ? ' \u2014 >5 \u2192 Critical' : ' \u2014 >5 \u2192 Hardware Repair') : (flags.diskErrorsLow ? ' \u2014 1-5 \u2192 Software Repair' : ' \u2014 none')), flags.diskErrorsHigh ? '#e74c3c' : '#e67e22')
+            + row2(!flags.highTemp, 'Max Drive Temp: ' + (d.smartTempMax!==null?d.smartTempMax+'\u00B0C':'\u2014') + (flags.highTemp ? (flags.cpuEOL ? ' \u2014 >55\u00B0C \u2192 Critical' : ' \u2014 >55\u00B0C \u2192 Upgrade') : ' \u2014 within range'), '#e74c3c')
             + row2(!flags.batteryCritical, d.isLaptop ? ('Battery: ' + (d.batteryRating||'Unknown') + (flags.batteryCritical ? ' \u2014 Critical/Poor \u2192 Repair' : ' \u2014 healthy')) : 'Battery: N/A \u2014 Desktop', '#e67e22')
             + (function() {
                 const isOld = (d.storageType||'').toUpperCase().includes('HDD') || ((d.storageType||'').toUpperCase().includes('SATA') && !(d.storageType||'').toUpperCase().includes('NVME'));
@@ -2258,10 +2240,15 @@ function snapshotHTML() {
     var fl = d.actionFlags || {};
     var parts = {};
     if (fl.cpuEOL) parts.CPU = 'Replace';
-    if (fl.ramCriticalReplaceTier) parts.RAM = 'Replace';
-    else if (fl.ramCriticalUpgradeTier) parts.RAM = 'Upgrade';
-    if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.slowStorageType) parts.Storage = 'Replace';
-    else if (fl.diskErrorsLow || fl.storageSpaceLow) parts.Storage = 'Upgrade';
+    if (fl.ramHighUsage) parts.RAM = 'Upgrade';
+    if (fl.cpuEOL) {
+      if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.highTemp || fl.slowStorageType) parts.Storage = 'Replace';
+      else if (fl.diskErrorsLow || fl.storageSpaceLow) parts.Storage = 'Upgrade';
+    } else {
+      if (fl.diskSmartCritical || fl.diskErrorsHigh) parts.Storage = 'Repair';
+      else if (fl.highTemp || fl.slowStorageType || fl.storageSpaceLow) parts.Storage = 'Upgrade';
+      else if (fl.diskErrorsLow) parts.Storage = 'Repair';
+    }
     if (fl.batteryCritical) parts.Battery = 'Repair';
     return { device: d, parts: parts };
   });
@@ -2278,7 +2265,7 @@ function snapshotHTML() {
     if (parts.RAM === 'Replace') compGroups2.ram.replace.push(d.pcName);
     else if (parts.RAM === 'Upgrade') compGroups2.ram.upgrade.push(d.pcName);
     if (parts.Storage === 'Replace') compGroups2.storage.replace.push(d.pcName);
-    else if (parts.Storage === 'Upgrade') compGroups2.storage.upgrade.push(d.pcName);
+    else if (parts.Storage === 'Upgrade' || parts.Storage === 'Repair') compGroups2.storage.upgrade.push(d.pcName);
     if (parts.Battery === 'Repair') compGroups2.battery.upgrade.push(d.pcName);
   });
   const compCards2 = Object.values(compGroups2)
