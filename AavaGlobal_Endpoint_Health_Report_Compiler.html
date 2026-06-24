@@ -1293,8 +1293,20 @@ function classifyDeviceAction(d) {
     triggers = [];
   }
 
+  // Repair sub-type — only meaningful when category === 'REPAIR'.
+  // Software: disk errors (1-5) — try filesystem/driver-level fix (chkdsk, reseat
+  // cable, update firmware) before assuming the drive itself has failed; escalate
+  // to hardware (drive swap) if errors persist or climb past the >5 threshold.
+  // Hardware: battery Critical/Poor — no software fix exists, physical cell swap only.
+  let repairType = null;
+  if (category === 'REPAIR') {
+    const sw = diskErrorsLow;
+    const hw = batteryCritical;
+    repairType = (sw && hw) ? 'BOTH' : sw ? 'SOFTWARE' : hw ? 'HARDWARE' : null;
+  }
+
   return {
-    category, triggers, isCriticalStack,
+    category, triggers, isCriticalStack, repairType,
     flags: { cpuEOL, ramCriticalReplaceTier, ramCriticalUpgradeTier, diskSmartCritical, diskErrorsHigh, highTemp, diskErrorsLow, slowStorageType, storageSpaceLow, batteryCritical },
     maxDiskUsagePct
   };
@@ -1327,6 +1339,7 @@ function buildFleetReport() {
     d.isCriticalStack  = cls.isCriticalStack;
     d.actionFlags      = cls.flags;
     d.maxDiskUsagePct  = cls.maxDiskUsagePct;
+    d.repairType       = cls.repairType;
   });
   const total    = devices.length;
   const pass     = devices.filter(d => d.verdict === 'PASS').length;
@@ -1337,6 +1350,8 @@ function buildFleetReport() {
   // Action category counts — Replace / Repair / Upgrade / Healthy
   const catReplace = devices.filter(d => d.actionCategory === 'REPLACE').length;
   const catRepair  = devices.filter(d => d.actionCategory === 'REPAIR').length;
+  const catRepairSoftware = devices.filter(d => d.repairType === 'SOFTWARE' || d.repairType === 'BOTH').length;
+  const catRepairHardware = devices.filter(d => d.repairType === 'HARDWARE' || d.repairType === 'BOTH').length;
   const catUpgrade = devices.filter(d => d.actionCategory === 'UPGRADE').length;
   const catHealthy = devices.filter(d => d.actionCategory === 'HEALTHY').length;
   const criticalStackCount = devices.filter(d => d.isCriticalStack).length;
@@ -1373,12 +1388,18 @@ function buildFleetReport() {
     d => d.platform === 'macos',                   // 18 MacBooks only
     d => d.platform !== 'macos',                   // 19 Windows only
     d => !!d.isCriticalStack,                      // 20 Critical (stacked issues)
+    d => d.repairType === 'SOFTWARE' || d.repairType === 'BOTH',  // 21 Software Repair
+    d => d.repairType === 'HARDWARE' || d.repairType === 'BOTH',  // 22 Hardware Repair
   ];
 
   const kpiDefs = [
     { v: total,    l: 'Total Devices',         c: 'var(--accent)', fi: 0 },
     { v: catReplace, l: '❌ Needs Replacement', c: catReplace>0?'#c0392b':'var(--green)', fi: 11 },
     { v: catRepair,  l: '🔧 Needs Repair',      c: catRepair>0?'var(--red)':'var(--green)', fi: 12 },
+    { v: catRepairSoftware, l: '💾 Software Repair', c: catRepairSoftware>0?'var(--amber)':'var(--green)', fi: 21,
+      sub: 'Disk errors (1-5) — try filesystem/driver fix first' },
+    { v: catRepairHardware, l: '🔩 Hardware Repair', c: catRepairHardware>0?'var(--red)':'var(--green)', fi: 22,
+      sub: 'Battery Critical/Poor — physical part swap only' },
     { v: catUpgrade, l: '⬆️ Needs Upgrade',     c: catUpgrade>0?'var(--amber)':'var(--green)', fi: 13 },
     { v: catHealthy, l: '✅ Healthy',           c: 'var(--green)', fi: 14 },
     { v: avgScore !== null ? avgScore+'/100' : '—', l: 'Avg Fitness Score', c: avgScore>=70?'var(--green)':avgScore>=50?'var(--amber)':'var(--red)', fi: 6 },
@@ -1439,7 +1460,7 @@ function buildFleetReport() {
     // Column 6 (Power Outages / Kernel Panics)
     const col6label = d.platform === 'macos' ? 'Panics' : '';
     const actionBadgeClass = d.actionCategory === 'REPLACE' ? 'badge-replace' : d.actionCategory === 'REPAIR' ? 'badge-upgrade' : d.actionCategory === 'UPGRADE' ? 'badge-margin' : 'badge-fit';
-    const actionIcon = d.actionCategory === 'REPLACE' ? '❌' : d.actionCategory === 'REPAIR' ? '🔧' : d.actionCategory === 'UPGRADE' ? '⬆️' : '✅';
+    const actionIcon = d.actionCategory === 'REPLACE' ? '❌' : d.actionCategory === 'REPAIR' ? (d.repairType === 'HARDWARE' ? '🔩' : d.repairType === 'BOTH' ? '🔧' : '💾') : d.actionCategory === 'UPGRADE' ? '⬆️' : '✅';
     const actionTitle = (d.actionTriggers && d.actionTriggers.length) ? d.actionTriggers.join(', ') : 'No issues detected';
     const ageOld = d.deviceAgeYears !== null && d.deviceAgeYears !== undefined && d.deviceAgeYears >= 5;
     const ageColor = ageOld ? 'var(--red)' : (d.deviceAgeYears !== null && d.deviceAgeYears >= 3) ? 'var(--amber)' : 'var(--muted)';
@@ -1482,9 +1503,15 @@ function buildFleetReport() {
     recs.push({ cls:'red', icon:'❌', title:`Needs Replacement — ${replaceDevs.length} Device(s)`,
       body: `Cannot be resolved by repair or upgrade alone — procure replacements.<br>` + replaceDevs.map(deviceLine).join('<br>') });
   }
-  if (repairDevs.length) {
-    recs.push({ cls:'', icon:'🔧', title:`Needs Repair — ${repairDevs.length} Device(s)`,
-      body: `Component-level fix required — device otherwise viable.<br>` + repairDevs.map(deviceLine).join('<br>') });
+  const softRepairDevs = repairDevs.filter(d => d.repairType === 'SOFTWARE' || d.repairType === 'BOTH');
+  const hardRepairDevs = repairDevs.filter(d => d.repairType === 'HARDWARE' || d.repairType === 'BOTH');
+  if (softRepairDevs.length) {
+    recs.push({ cls:'', icon:'💾', title:`Software Repair — ${softRepairDevs.length} Device(s)`,
+      body: `Try filesystem/driver-level fix first (chkdsk, reseat cable, update firmware) — device otherwise viable. Escalate to drive replacement if errors persist.<br>` + softRepairDevs.map(deviceLine).join('<br>') });
+  }
+  if (hardRepairDevs.length) {
+    recs.push({ cls:'', icon:'🔩', title:`Hardware Repair — ${hardRepairDevs.length} Device(s)`,
+      body: `Physical component swap required — no software fix exists. Device otherwise viable.<br>` + hardRepairDevs.map(deviceLine).join('<br>') });
   }
   if (upgradeDevs.length) {
     recs.push({ cls:'', icon:'⬆️', title:`Needs Upgrade — ${upgradeDevs.length} Device(s)`,
@@ -1728,7 +1755,7 @@ function buildDeviceDetail(d) {
       const catIcon  = cat === 'REPLACE' ? '❌' : cat === 'REPAIR' ? '🔧' : cat === 'UPGRADE' ? '⬆️' : '✅';
       const catMsg   = cat === 'REPLACE'
           ? (d.isCriticalStack ? '⚠️ CRITICAL — Multiple issues stacked (' + triggers.join(', ') + '). Replacement recommended over piecemeal repair.' : '❌ REPLACE — ' + (triggers.length ? triggers.join(', ') : 'Device should be replaced, not repaired') + '.')
-        : cat === 'REPAIR'  ? '🔧 REPAIR — ' + (triggers.length ? triggers.join(', ') : 'Component-level fix needed') + '; device otherwise viable.'
+        : cat === 'REPAIR'  ? (d.repairType === 'HARDWARE' ? '🔩 HARDWARE REPAIR — ' : d.repairType === 'BOTH' ? '🔧 SOFTWARE + HARDWARE REPAIR — ' : '💾 SOFTWARE REPAIR — ') + (triggers.length ? triggers.join(', ') : 'Component-level fix needed') + '; device otherwise viable.'
         : cat === 'UPGRADE' ? '⬆️ UPGRADE — ' + (triggers.length ? triggers.join(', ') : 'Performance headroom issue') + '; device otherwise viable.'
         : '✅ HEALTHY — No action required.';
 
@@ -1990,6 +2017,8 @@ function snapshotHTML() {
   // Action category counts — Replace / Repair / Upgrade / Healthy
   const catReplace2 = devices.filter(d=>d.actionCategory==='REPLACE').length;
   const catRepair2  = devices.filter(d=>d.actionCategory==='REPAIR').length;
+  const catRepairSoftware2 = devices.filter(d=>d.repairType==='SOFTWARE'||d.repairType==='BOTH').length;
+  const catRepairHardware2 = devices.filter(d=>d.repairType==='HARDWARE'||d.repairType==='BOTH').length;
   const catUpgrade2 = devices.filter(d=>d.actionCategory==='UPGRADE').length;
   const catHealthy2 = devices.filter(d=>d.actionCategory==='HEALTHY').length;
   const criticalStackCount2 = devices.filter(d=>d.isCriticalStack).length;
@@ -2027,7 +2056,7 @@ function snapshotHTML() {
       ? '<span style="font-weight:700;color:' + pc + '">' + d.bsods + '</span><span style="font-size:9px;color:#7f8c8d;display:block">panics</span>'
       : '<span style="font-weight:700;color:' + pc + '">' + (d.bsods||0) + '</span>';
     const actionColor = d.actionCategory==='REPLACE'?'#e74c3c':d.actionCategory==='REPAIR'?'#e67e22':d.actionCategory==='UPGRADE'?'#d9822b':'#27ae60';
-    const actionIcon  = d.actionCategory==='REPLACE'?'❌':d.actionCategory==='REPAIR'?'🔧':d.actionCategory==='UPGRADE'?'⬆️':'✅';
+    const actionIcon  = d.actionCategory==='REPLACE'?'❌':d.actionCategory==='REPAIR'?(d.repairType==='HARDWARE'?'🔩':d.repairType==='BOTH'?'🔧':'💾'):d.actionCategory==='UPGRADE'?'⬆️':'✅';
     const actionTitle = ((d.actionTriggers||[]).join(', ')||'No issues detected').replace(/"/g,'');
     const ageOld = d.deviceAgeYears !== null && d.deviceAgeYears !== undefined && d.deviceAgeYears >= 5;
     const ageColor = ageOld ? '#e74c3c' : (d.deviceAgeYears !== null && d.deviceAgeYears !== undefined && d.deviceAgeYears >= 3) ? '#e67e22' : '#7f8c8d';
@@ -2142,7 +2171,7 @@ function snapshotHTML() {
           const catIcon  = cat==='REPLACE'?'❌':cat==='REPAIR'?'🔧':cat==='UPGRADE'?'⬆️':'✅';
           const catMsg   = cat==='REPLACE'
               ? (d.isCriticalStack ? '⚠️ CRITICAL — Multiple issues stacked (' + (triggers||[]).join(', ') + '). Replacement recommended.' : '❌ REPLACE — ' + ((triggers&&triggers.length) ? triggers.join(', ') : 'Device should be replaced, not repaired') + '.')
-            : cat==='REPAIR'  ? '🔧 REPAIR — ' + ((triggers&&triggers.length) ? triggers.join(', ') : 'Component-level fix needed') + '; device otherwise viable.'
+            : cat==='REPAIR'  ? (d.repairType==='HARDWARE' ? '🔩 HARDWARE REPAIR — ' : d.repairType==='BOTH' ? '🔧 SOFTWARE + HARDWARE REPAIR — ' : '💾 SOFTWARE REPAIR — ') + ((triggers&&triggers.length) ? triggers.join(', ') : 'Component-level fix needed') + '; device otherwise viable.'
             : cat==='UPGRADE' ? '⬆️ UPGRADE — ' + ((triggers&&triggers.length) ? triggers.join(', ') : 'Performance headroom issue') + '; device otherwise viable.'
             : '✅ HEALTHY — No action required.';
           const maxDiskStr = (d.maxDiskUsagePct!==null && d.maxDiskUsagePct!==undefined) ? Math.round(d.maxDiskUsagePct)+'%' : '—';
@@ -2208,8 +2237,14 @@ function snapshotHTML() {
   const recs=[];
   if (replaceDevs2.length) recs.push({c:'#e74c3c',i:'❌',t:'Needs Replacement — '+replaceDevs2.length+' Device(s)',
     b:'Cannot be resolved by repair or upgrade alone \u2014 procure replacements.<br>'+replaceDevs2.map(deviceLine2).join('<br>')});
-  if (repairDevs2.length) recs.push({c:'#e67e22',i:'🔧',t:'Needs Repair — '+repairDevs2.length+' Device(s)',
-    b:'Component-level fix required \u2014 device otherwise viable.<br>'+repairDevs2.map(deviceLine2).join('<br>')});
+  if (repairDevs2.length) {
+    var softRepairDevs2 = repairDevs2.filter(function(d){ return d.repairType==='SOFTWARE'||d.repairType==='BOTH'; });
+    var hardRepairDevs2 = repairDevs2.filter(function(d){ return d.repairType==='HARDWARE'||d.repairType==='BOTH'; });
+    if (softRepairDevs2.length) recs.push({c:'#e67e22',i:'💾',t:'Software Repair — '+softRepairDevs2.length+' Device(s)',
+      b:'Try filesystem/driver-level fix first (chkdsk, reseat cable, update firmware) \u2014 device otherwise viable. Escalate to drive replacement if errors persist.<br>'+softRepairDevs2.map(deviceLine2).join('<br>')});
+    if (hardRepairDevs2.length) recs.push({c:'#e74c3c',i:'🔩',t:'Hardware Repair — '+hardRepairDevs2.length+' Device(s)',
+      b:'Physical component swap required \u2014 no software fix exists. Device otherwise viable.<br>'+hardRepairDevs2.map(deviceLine2).join('<br>')});
+  }
   if (upgradeDevs2.length) recs.push({c:'#d9822b',i:'⬆️',t:'Needs Upgrade — '+upgradeDevs2.length+' Device(s)',
     b:'Performance headroom issue \u2014 device otherwise viable.<br>'+upgradeDevs2.map(deviceLine2).join('<br>')});
   if(!recs.length)        recs.push({c:'#27ae60',i:'✅',t:'Endpoints Are in Good Health',                                                                  b:'All devices within acceptable thresholds. Re-evaluate in 3 months.'});
@@ -2282,6 +2317,8 @@ function snapshotHTML() {
     + '<div class="kpi"><div class="kv" style="color:#1a237e">' + total + '</div><div class="kl">Total Devices</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(1)"><div class="kv" style="color:' + (catReplace2>0?'#c0392b':'#27ae60') + '">' + catReplace2 + '</div><div class="kl">\u274C Needs Replacement</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(2)"><div class="kv" style="color:' + (catRepair2>0?'#e74c3c':'#27ae60') + '">' + catRepair2 + '</div><div class="kl">\uD83D\uDD27 Needs Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
+    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(6)"><div class="kv" style="color:' + (catRepairSoftware2>0?'#e67e22':'#27ae60') + '">' + catRepairSoftware2 + '</div><div class="kl">\uD83D\uDCBE Software Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
+    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(7)"><div class="kv" style="color:' + (catRepairHardware2>0?'#e74c3c':'#27ae60') + '">' + catRepairHardware2 + '</div><div class="kl">\uD83D\uDD29 Hardware Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(3)"><div class="kv" style="color:' + (catUpgrade2>0?'#d9822b':'#27ae60') + '">' + catUpgrade2 + '</div><div class="kl">\u2B06\uFE0F Needs Upgrade</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(4)"><div class="kv" style="color:#27ae60">' + catHealthy2 + '</div><div class="kl">\u2705 Healthy</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi"><div class="kv" style="color:#1a237e">' + avgScore + '</div><div class="kl">Avg Fitness Score</div></div>'
@@ -2305,7 +2342,7 @@ function snapshotHTML() {
     + '<script>\n'
     + 'var sc=-1,sa=true,activeF=null;\n'
     + 'var allDevices=' + JSON.stringify(devices) + ';\n'
-    + 'var kpiFilters=[null,function(d){return d.actionCategory==="REPLACE";},function(d){return d.actionCategory==="REPAIR";},function(d){return d.actionCategory==="UPGRADE";},function(d){return d.actionCategory==="HEALTHY";},function(d){return !!d.isCriticalStack;}];\n'
+    + 'var kpiFilters=[null,function(d){return d.actionCategory==="REPLACE";},function(d){return d.actionCategory==="REPAIR";},function(d){return d.actionCategory==="UPGRADE";},function(d){return d.actionCategory==="HEALTHY";},function(d){return !!d.isCriticalStack;},function(d){return d.repairType==="SOFTWARE"||d.repairType==="BOTH";},function(d){return d.repairType==="HARDWARE"||d.repairType==="BOTH";}];\n'
     + 'function applyFilter(fi){var fn=kpiFilters[fi]||null;if(activeF===fi){activeF=null;fn=null;}else{activeF=fi;}var rows=document.querySelectorAll("#dt tbody tr");var shown=0;rows.forEach(function(r){if(!fn){r.style.display="";}else{var idx=parseInt(r.getAttribute("data-idx"));var d=allDevices[idx];var show=d&&fn(d);r.style.display=show?"":"none";if(show)shown++;}});var lbl=document.getElementById("fltr");if(lbl){lbl.textContent=fn?shown+" device(s) shown \u2014 click the same card again to clear filter":"";lbl.style.display=fn?"":"none";}}\n'
     + 'function showFleetPanel(){document.getElementById("fleet").style.display="";document.querySelectorAll("[id^=dv]").forEach(function(e){e.style.display="none";});window.scrollTo(0,0);}\n'
     + 'function openDev(i){document.getElementById("fleet").style.display="none";document.querySelectorAll("[id^=dv]").forEach(function(e){e.style.display="none";});var el=document.getElementById("dv"+i);if(el)el.style.display="";window.scrollTo(0,0);}\n'
