@@ -1383,7 +1383,11 @@ function buildFleetReport() {
   document.getElementById('kpiGrid').innerHTML = `<div class="kpi-card" style="cursor:pointer" onclick="applyKpiFilter(0)">
     <div class="kpi-val" style="color:var(--accent)">${total}</div>
     <div class="kpi-label">Total Devices</div>
-    <div style="font-size:11px;color:var(--muted);margin-top:6px">${laptopCount} Laptops &middot; ${desktopCount} Desktops &middot; ${macbookCount} MacBooks</div>
+    <div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap">
+      <span style="font-size:11px;color:var(--muted);white-space:nowrap">💻 ${laptopCount} Laptops</span>
+      <span style="font-size:11px;color:var(--muted);white-space:nowrap">🖥️ ${desktopCount} Desktops</span>
+      <span style="font-size:11px;color:var(--muted);white-space:nowrap">🍎 ${macbookCount} MacBooks</span>
+    </div>
   </div>` + kpiDefs.map(k => {
     return `<div class="kpi-card" data-fi="${k.fi}" style="cursor:${k.fi!==0&&k.fi!==6?'pointer':'default'};transition:transform .15s,box-shadow .15s" onmouseenter="this.style.transform='translateY(-2px)';this.style.boxShadow='0 4px 12px rgba(0,0,0,.12)'" onmouseleave="this.style.transform='';this.style.boxShadow=''" onclick="applyKpiFilter(${k.fi})">
       <div class="kpi-val" style="color:${k.c}">${k.v}</div>
@@ -2312,7 +2316,7 @@ function snapshotHTML() {
     + '<div id="fleet">\n'
     + '<div id="fltr" style="display:none;background:#e8eaf6;color:#1a237e;padding:8px 14px;border-radius:8px;font-size:12px;font-weight:600;margin-bottom:8px"></div>'
     + '<div class="kpi-grid">'
-    + '<div class="kpi"><div class="kv" style="color:#1a237e">' + total + '</div><div class="kl">Total Devices</div><div style="font-size:11px;color:#7f8c8d;margin-top:6px">' + laptopCnt + ' Laptops &middot; ' + desktopCnt + ' Desktops &middot; ' + macbookCnt + ' MacBooks</div></div>'
+    + '<div class="kpi"><div class="kv" style="color:#1a237e">' + total + '</div><div class="kl">Total Devices</div><div style="display:flex;gap:10px;margin-top:6px;flex-wrap:wrap"><span style="font-size:11px;color:#7f8c8d;white-space:nowrap">\uD83D\uDCBB ' + laptopCnt + ' Laptops</span><span style="font-size:11px;color:#7f8c8d;white-space:nowrap">\uD83D\uDDA5\uFE0F ' + desktopCnt + ' Desktops</span><span style="font-size:11px;color:#7f8c8d;white-space:nowrap">\uD83C\uDF4E ' + macbookCnt + ' MacBooks</span></div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(4)"><div class="kv" style="color:#27ae60">' + catHealthy2 + '</div><div class="kl">\u2705 Healthy</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(1)"><div class="kv" style="color:' + (catReplace2>0?'#c0392b':'#27ae60') + '">' + catReplace2 + '</div><div class="kl">\u274C Needs Replacement</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(7)"><div class="kv" style="color:' + (catRepairHardware2>0?'#e74c3c':'#27ae60') + '">' + catRepairHardware2 + '</div><div class="kl">\uD83D\uDD29 Hardware Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
