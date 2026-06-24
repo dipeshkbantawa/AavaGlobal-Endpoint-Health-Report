@@ -1376,7 +1376,6 @@ function buildFleetReport() {
     { v: catUpgrade, l: '⬆️ Needs Upgrade',     c: catUpgrade>0?'var(--amber)':'var(--green)', fi: 13 },
     { v: catHealthy, l: '✅ Healthy',           c: 'var(--green)', fi: 14 },
     { v: avgScore !== null ? avgScore+'/100' : '—', l: 'Avg Fitness Score', c: avgScore>=70?'var(--green)':avgScore>=50?'var(--amber)':'var(--red)', fi: 6 },
-    { v: laptopCount + ' / ' + desktopCount + ' / ' + macbookCount,  l: 'Laptops / Desktops / MacBooks', c: 'var(--accent)', fi: 0 },
   ];
   if (criticalStackCount > 0) {
     kpiDefs.push({ v: criticalStackCount, l: '⚠️ Critical — Multiple Issues', c: '#c0392b', fi: 20,
@@ -1389,7 +1388,13 @@ function buildFleetReport() {
       ${k.sub ? `<div style="font-size:10px;color:var(--muted);margin-top:2px">${k.sub}</div>` : ''}
       ${k.fi!==0&&k.fi!==6?'<div style="font-size:10px;color:var(--muted);margin-top:3px">&#9660; click to filter</div>':''}
     </div>`;
-  }).join('');
+  }).join('') + `<div class="kpi-card" style="cursor:default;grid-column:span 2;min-width:240px">
+    <div style="display:flex;justify-content:space-around;align-items:flex-start;gap:8px">
+      <div style="text-align:center"><div class="kpi-val" style="color:var(--accent)">${laptopCount}</div><div class="kpi-label">Laptops</div></div>
+      <div style="text-align:center"><div class="kpi-val" style="color:var(--accent)">${desktopCount}</div><div class="kpi-label">Desktops</div></div>
+      <div style="text-align:center"><div class="kpi-val" style="color:var(--accent)">${macbookCount}</div><div class="kpi-label">MacBooks</div></div>
+    </div>
+  </div>`;
 
   document.getElementById('deviceTableBody').innerHTML = devices.map((d, i) => {
     const rc = d.verdict === 'FAIL' ? 'row-fail' : d.verdict === 'NEEDS ATTENTION' ? 'row-warn' : '';
@@ -2305,7 +2310,7 @@ function snapshotHTML() {
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(3)"><div class="kv" style="color:' + (catUpgrade2>0?'#d9822b':'#27ae60') + '">' + catUpgrade2 + '</div><div class="kl">\u2B06\uFE0F Needs Upgrade</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(4)"><div class="kv" style="color:#27ae60">' + catHealthy2 + '</div><div class="kl">\u2705 Healthy</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi"><div class="kv" style="color:#1a237e">' + avgScore + '</div><div class="kl">Avg Fitness Score</div></div>'
-    + '<div class="kpi"><div class="kv" style="color:#1a237e">' + laptopCnt + ' / ' + desktopCnt + ' / ' + macbookCnt + '</div><div class="kl">Laptops / Desktops / MacBooks</div></div>'
+    + '<div class="kpi" style="grid-column:span 2;min-width:220px"><div style="display:flex;justify-content:space-around;align-items:flex-start;gap:8px"><div style="text-align:center"><div class="kv" style="color:#1a237e">' + laptopCnt + '</div><div class="kl">Laptops</div></div><div style="text-align:center"><div class="kv" style="color:#1a237e">' + desktopCnt + '</div><div class="kl">Desktops</div></div><div style="text-align:center"><div class="kv" style="color:#1a237e">' + macbookCnt + '</div><div class="kl">MacBooks</div></div></div></div>'
     + (criticalStackCount2>0 ? '<div class="kpi" style="cursor:pointer" onclick="applyFilter(5)"><div class="kv" style="color:#c0392b">' + criticalStackCount2 + '</div><div class="kl">\u26A0\uFE0F Critical — Multiple Issues</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>' : '')
     + '</div>\n'
     + '<div class="st">All Devices \u2014 Click any row for full device details</div>\n'
