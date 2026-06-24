@@ -1727,9 +1727,9 @@ function buildDeviceDetail(d) {
       const catBg    = cat === 'REPLACE' ? '#fff5f5' : cat === 'REPAIR' ? '#fffaf0' : cat === 'UPGRADE' ? '#fffaf0' : '#f0faf4';
       const catIcon  = cat === 'REPLACE' ? '❌' : cat === 'REPAIR' ? '🔧' : cat === 'UPGRADE' ? '⬆️' : '✅';
       const catMsg   = cat === 'REPLACE'
-          ? (d.isCriticalStack ? '⚠️ CRITICAL — Multiple issues stacked. Replacement recommended over piecemeal repair.' : '❌ REPLACE — Device should be replaced, not repaired.')
-        : cat === 'REPAIR'  ? '🔧 REPAIR — Component-level fix needed; device otherwise viable.'
-        : cat === 'UPGRADE' ? '⬆️ UPGRADE — Performance headroom issue; device otherwise viable.'
+          ? (d.isCriticalStack ? '⚠️ CRITICAL — Multiple issues stacked (' + triggers.join(', ') + '). Replacement recommended over piecemeal repair.' : '❌ REPLACE — ' + (triggers.length ? triggers.join(', ') : 'Device should be replaced, not repaired') + '.')
+        : cat === 'REPAIR'  ? '🔧 REPAIR — ' + (triggers.length ? triggers.join(', ') : 'Component-level fix needed') + '; device otherwise viable.'
+        : cat === 'UPGRADE' ? '⬆️ UPGRADE — ' + (triggers.length ? triggers.join(', ') : 'Performance headroom issue') + '; device otherwise viable.'
         : '✅ HEALTHY — No action required.';
 
       // Each possible signal, rendered as pass/fail row
@@ -2141,9 +2141,9 @@ function snapshotHTML() {
           const catBg    = cat==='REPLACE'?'#fff5f5':cat==='REPAIR'?'#fffaf0':cat==='UPGRADE'?'#fffaf0':'#f0faf4';
           const catIcon  = cat==='REPLACE'?'❌':cat==='REPAIR'?'🔧':cat==='UPGRADE'?'⬆️':'✅';
           const catMsg   = cat==='REPLACE'
-              ? (d.isCriticalStack ? '⚠️ CRITICAL — Multiple issues stacked. Replacement recommended.' : '❌ REPLACE — Device should be replaced, not repaired.')
-            : cat==='REPAIR'  ? '🔧 REPAIR — Component-level fix needed; device otherwise viable.'
-            : cat==='UPGRADE' ? '⬆️ UPGRADE — Performance headroom issue; device otherwise viable.'
+              ? (d.isCriticalStack ? '⚠️ CRITICAL — Multiple issues stacked (' + (triggers||[]).join(', ') + '). Replacement recommended.' : '❌ REPLACE — ' + ((triggers&&triggers.length) ? triggers.join(', ') : 'Device should be replaced, not repaired') + '.')
+            : cat==='REPAIR'  ? '🔧 REPAIR — ' + ((triggers&&triggers.length) ? triggers.join(', ') : 'Component-level fix needed') + '; device otherwise viable.'
+            : cat==='UPGRADE' ? '⬆️ UPGRADE — ' + ((triggers&&triggers.length) ? triggers.join(', ') : 'Performance headroom issue') + '; device otherwise viable.'
             : '✅ HEALTHY — No action required.';
           const maxDiskStr = (d.maxDiskUsagePct!==null && d.maxDiskUsagePct!==undefined) ? Math.round(d.maxDiskUsagePct)+'%' : '—';
           return '<div style="font-size:13px;font-weight:700;color:#1a237e;margin:0 0 8px;padding-bottom:6px;border-bottom:2px solid #e8eaf0">&#x1F5C2; Device Classification \u2014 Replace / Repair / Upgrade / Healthy</div>'
