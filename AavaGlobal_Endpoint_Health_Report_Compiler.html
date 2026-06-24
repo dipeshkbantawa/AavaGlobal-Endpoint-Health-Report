@@ -1369,10 +1369,10 @@ function buildFleetReport() {
   const kpiDefs = [
     { v: total,    l: 'Total Devices',         c: 'var(--accent)', fi: 0 },
     { v: catReplace, l: '❌ Needs Replacement', c: catReplace>0?'#c0392b':'var(--green)', fi: 11 },
-    { v: catRepairSoftware, l: '💾 Software Repair', c: catRepairSoftware>0?'var(--amber)':'var(--green)', fi: 21,
-      sub: 'Disk errors (1-5) — try filesystem/driver fix first' },
     { v: catRepairHardware, l: '🔩 Hardware Repair', c: catRepairHardware>0?'var(--red)':'var(--green)', fi: 22,
       sub: 'Battery Critical/Poor — physical part swap only' },
+    { v: catRepairSoftware, l: '💾 Software Repair', c: catRepairSoftware>0?'var(--amber)':'var(--green)', fi: 21,
+      sub: 'Disk errors (1-5) — try filesystem/driver fix first' },
     { v: catUpgrade, l: '⬆️ Needs Upgrade',     c: catUpgrade>0?'var(--amber)':'var(--green)', fi: 13 },
     { v: catHealthy, l: '✅ Healthy',           c: 'var(--green)', fi: 14 },
     { v: avgScore !== null ? avgScore+'/100' : '—', l: 'Avg Fitness Score', c: avgScore>=70?'var(--green)':avgScore>=50?'var(--amber)':'var(--red)', fi: 6 },
@@ -2317,8 +2317,8 @@ function snapshotHTML() {
     + '<div class="kpi-grid">'
     + '<div class="kpi"><div class="kv" style="color:#1a237e">' + total + '</div><div class="kl">Total Devices</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(1)"><div class="kv" style="color:' + (catReplace2>0?'#c0392b':'#27ae60') + '">' + catReplace2 + '</div><div class="kl">\u274C Needs Replacement</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
-    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(6)"><div class="kv" style="color:' + (catRepairSoftware2>0?'#e67e22':'#27ae60') + '">' + catRepairSoftware2 + '</div><div class="kl">\uD83D\uDCBE Software Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(7)"><div class="kv" style="color:' + (catRepairHardware2>0?'#e74c3c':'#27ae60') + '">' + catRepairHardware2 + '</div><div class="kl">\uD83D\uDD29 Hardware Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
+    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(6)"><div class="kv" style="color:' + (catRepairSoftware2>0?'#e67e22':'#27ae60') + '">' + catRepairSoftware2 + '</div><div class="kl">\uD83D\uDCBE Software Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(3)"><div class="kv" style="color:' + (catUpgrade2>0?'#d9822b':'#27ae60') + '">' + catUpgrade2 + '</div><div class="kl">\u2B06\uFE0F Needs Upgrade</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(4)"><div class="kv" style="color:#27ae60">' + catHealthy2 + '</div><div class="kl">\u2705 Healthy</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi"><div class="kv" style="color:#1a237e">' + avgScore + '</div><div class="kl">Avg Fitness Score</div></div>'
