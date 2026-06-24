@@ -1324,7 +1324,6 @@ function buildFleetReport() {
   const avgScore = scored.length ? Math.round(scored.reduce((s,d) => s + d.fitnessScore, 0) / scored.length) : null;
   // Action category counts — Replace / Repair / Upgrade / Healthy
   const catReplace = devices.filter(d => d.actionCategory === 'REPLACE').length;
-  const catRepair  = devices.filter(d => d.actionCategory === 'REPAIR').length;
   const catRepairSoftware = devices.filter(d => d.repairType === 'SOFTWARE' || d.repairType === 'BOTH').length;
   const catRepairHardware = devices.filter(d => d.repairType === 'HARDWARE' || d.repairType === 'BOTH').length;
   const catUpgrade = devices.filter(d => d.actionCategory === 'UPGRADE').length;
@@ -1370,7 +1369,6 @@ function buildFleetReport() {
   const kpiDefs = [
     { v: total,    l: 'Total Devices',         c: 'var(--accent)', fi: 0 },
     { v: catReplace, l: '❌ Needs Replacement', c: catReplace>0?'#c0392b':'var(--green)', fi: 11 },
-    { v: catRepair,  l: '🔧 Needs Repair',      c: catRepair>0?'var(--red)':'var(--green)', fi: 12 },
     { v: catRepairSoftware, l: '💾 Software Repair', c: catRepairSoftware>0?'var(--amber)':'var(--green)', fi: 21,
       sub: 'Disk errors (1-5) — try filesystem/driver fix first' },
     { v: catRepairHardware, l: '🔩 Hardware Repair', c: catRepairHardware>0?'var(--red)':'var(--green)', fi: 22,
@@ -1998,7 +1996,6 @@ function snapshotHTML() {
   const avgScore = scored.length ? Math.round(scored.reduce((s,d)=>s+d.fitnessScore,0)/scored.length) : '—';
   // Action category counts — Replace / Repair / Upgrade / Healthy
   const catReplace2 = devices.filter(d=>d.actionCategory==='REPLACE').length;
-  const catRepair2  = devices.filter(d=>d.actionCategory==='REPAIR').length;
   const catRepairSoftware2 = devices.filter(d=>d.repairType==='SOFTWARE'||d.repairType==='BOTH').length;
   const catRepairHardware2 = devices.filter(d=>d.repairType==='HARDWARE'||d.repairType==='BOTH').length;
   const catUpgrade2 = devices.filter(d=>d.actionCategory==='UPGRADE').length;
@@ -2303,7 +2300,6 @@ function snapshotHTML() {
     + '<div class="kpi-grid">'
     + '<div class="kpi"><div class="kv" style="color:#1a237e">' + total + '</div><div class="kl">Total Devices</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(1)"><div class="kv" style="color:' + (catReplace2>0?'#c0392b':'#27ae60') + '">' + catReplace2 + '</div><div class="kl">\u274C Needs Replacement</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
-    + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(2)"><div class="kv" style="color:' + (catRepair2>0?'#e74c3c':'#27ae60') + '">' + catRepair2 + '</div><div class="kl">\uD83D\uDD27 Needs Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(6)"><div class="kv" style="color:' + (catRepairSoftware2>0?'#e67e22':'#27ae60') + '">' + catRepairSoftware2 + '</div><div class="kl">\uD83D\uDCBE Software Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(7)"><div class="kv" style="color:' + (catRepairHardware2>0?'#e74c3c':'#27ae60') + '">' + catRepairHardware2 + '</div><div class="kl">\uD83D\uDD29 Hardware Repair</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
     + '<div class="kpi" style="cursor:pointer" onclick="applyFilter(3)"><div class="kv" style="color:' + (catUpgrade2>0?'#d9822b':'#27ae60') + '">' + catUpgrade2 + '</div><div class="kl">\u2B06\uFE0F Needs Upgrade</div><div style="font-size:10px;color:#7f8c8d;margin-top:2px">click to filter</div></div>'
