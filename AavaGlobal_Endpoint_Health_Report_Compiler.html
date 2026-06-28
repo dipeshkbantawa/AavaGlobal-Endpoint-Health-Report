@@ -1893,6 +1893,7 @@ function exportCSV() {
       d.isCriticalStack = cls.isCriticalStack;
       d.actionFlags     = cls.flags;
       d.maxDiskUsagePct = cls.maxDiskUsagePct;
+      d.repairType      = cls.repairType;
     }
   });
 
@@ -1905,6 +1906,36 @@ function exportCSV() {
     return '"' + s.replace(/"/g, '""') + '"';
   }
 
+  // ── Summary block — Replace / Hardware Repair / Software Repair / Upgrade / Healthy ──
+  // Mirrors the in-app recommendation boxes so the CSV carries the same fleet-level
+  // action plan, not just raw per-device rows.
+  const replaceDevs = devices.filter(d => d.actionCategory === 'REPLACE');
+  const repairDevs  = devices.filter(d => d.actionCategory === 'REPAIR');
+  const hwRepairDevs = repairDevs.filter(d => d.repairType === 'HARDWARE' || d.repairType === 'BOTH');
+  const swRepairDevs = repairDevs.filter(d => d.repairType === 'SOFTWARE' || d.repairType === 'BOTH');
+  const upgradeDevs = devices.filter(d => d.actionCategory === 'UPGRADE');
+  const healthyDevs = devices.filter(d => d.actionCategory === 'HEALTHY');
+
+  function summaryLine(label, list) {
+    const names = list.map(d => d.pcName + (d.actionTriggers && d.actionTriggers.length ? ' (' + d.actionTriggers.join('; ') + ')' : '')).join(' | ');
+    return esc(label) + ',' + esc(list.length) + ',' + esc(names);
+  }
+
+  const summaryRows = [
+    esc('AAVA GLOBAL ENDPOINT HEALTH REPORT — DEVICE ACTION SUMMARY') + ',,',
+    esc('Generated') + ',' + esc(new Date().toLocaleString()) + ',',
+    esc('Total Devices') + ',' + esc(devices.length) + ',',
+    ',,',
+    esc('Category') + ',' + esc('Count') + ',' + esc('Devices (triggers in parentheses)'),
+    summaryLine('❌ Needs Replacement', replaceDevs),
+    summaryLine('🔩 Hardware Repair (physical part swap — no software fix exists)', hwRepairDevs),
+    summaryLine('💾 Software Repair (try filesystem/driver fix first)', swRepairDevs),
+    summaryLine('⬆️ Needs Upgrade (device otherwise viable)', upgradeDevs),
+    summaryLine('✅ Healthy (no action required)', healthyDevs),
+    ',,',
+    esc('— DEVICE DETAIL —') + ',,'
+  ];
+
   const headers = [
     'Device Name','Model','Operating System','CPU',
     'Device Type','Is Laptop',
@@ -1915,7 +1946,7 @@ function exportCSV() {
     'Battery Health %','Battery Rating','Battery Cycles','Battery Status',
     'Fitness Score','2-Year Rating','Verdict',
     'Storage Type','Max Disk Usage %',
-    'Action Category','Action Triggers','Critical (Stacked Issues)',
+    'Action Category','Repair Type','Action Triggers','Critical (Stacked Issues)',
     'Estimated Device Age','Device Age (Years)',
     'Last Boot','Uptime','BIOS',
     'Action Required',
@@ -1953,6 +1984,7 @@ function exportCSV() {
     esc(d.storageType),
     esc(d.maxDiskUsagePct !== null && d.maxDiskUsagePct !== undefined ? Math.round(d.maxDiskUsagePct) : 'N/A'),
     esc(d.actionCategory||'Unknown'),
+    esc(d.repairType ? (d.repairType === 'HARDWARE' ? 'Hardware' : d.repairType === 'SOFTWARE' ? 'Software' : 'Both') : 'N/A'),
     esc((d.actionTriggers||[]).join('; ')),
     esc(d.isCriticalStack ? 'Yes' : 'No'),
     esc(d.deviceAgeStr||'Unknown'),
@@ -1964,7 +1996,7 @@ function exportCSV() {
     esc((d.drives||[]).map(dr => dr.drive + ' ' + dr.free + 'GB free/' + dr.total + 'GB').join('; '))
   ].join(','));
 
-  const csv = [headers.map(h => esc(h)).join(','), ...rows].join('\r\n');
+  const csv = [...summaryRows, headers.map(h => esc(h)).join(','), ...rows].join('\r\n');
 
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
   const link = document.createElement('a');
