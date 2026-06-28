@@ -1900,9 +1900,13 @@ function exportCSV() {
   const ts  = new Date().toISOString().slice(0,10).replace(/-/g,'');
   const filename = 'Aava Global_Endpoint_Health_Report_' + ts + '.csv';
 
-  // Escape a value for CSV: wrap in quotes, escape internal quotes
+  // Escape a value for CSV: strip emoji (Excel renders them as broken icon glyphs,
+  // not text), wrap in quotes, escape internal quotes.
   function esc(v) {
-    const s = (v === null || v === undefined) ? '' : String(v);
+    let s = (v === null || v === undefined) ? '' : String(v);
+    // Strip emoji & pictographic symbols (covers the ranges used throughout the
+    // app: ❌🔩💾⬆️✅🍎🪟💻🖥️⚠️ etc.) while leaving normal punctuation/letters intact.
+    s = s.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}\u{2300}-\u{23FF}\uFE0F]/gu, '').trim();
     return '"' + s.replace(/"/g, '""') + '"';
   }
 
@@ -1958,6 +1962,7 @@ function exportCSV() {
     esc('Total Devices') + ',' + esc(devices.length) + ',,',
     ',,,',
     esc('— NEEDS PROCUREMENT — parts or device purchase required (' + procurementDevs + ') —') + ',,,',
+    ',,,',
     esc('RAM=' + ramCompCount) + ',' + esc('Battery=' + batteryCompCount) + ',' + esc('Storage Drive=' + storageCompCount) + ',' + esc('Device Replacement=' + deviceReplacementCount),
     esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
     ...categoryTableRows('Needs Replacement', replaceDevs),
