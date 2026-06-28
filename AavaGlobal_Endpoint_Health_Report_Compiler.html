@@ -1938,18 +1938,22 @@ function exportCSV() {
     );
   }
 
-  const needsActionDevs = replaceDevs.length + hwRepairDevs.length + upgradeDevs.length + swRepairDevs.length;
+  const procurementDevs = replaceDevs.length + hwRepairDevs.length + upgradeDevs.length;
 
   const summaryRows = [
     esc('AAVA GLOBAL ENDPOINT HEALTH REPORT — DEVICE ACTION SUMMARY') + ',,,',
     esc('Generated') + ',' + esc(new Date().toLocaleString()) + ',,',
     esc('Total Devices') + ',' + esc(devices.length) + ',,',
     ',,,',
-    esc('— DEVICES NEEDING ACTION (' + needsActionDevs + ') —') + ',,,',
+    esc('— NEEDS PROCUREMENT — parts or device purchase required (' + procurementDevs + ') —') + ',,,',
     esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
     ...categoryTableRows('Needs Replacement', replaceDevs),
     ...categoryTableRows('Hardware Repair (physical part swap — no software fix exists)', hwRepairDevs),
     ...categoryTableRows('Needs Upgrade (device otherwise viable)', upgradeDevs),
+    ',,,',
+    ',,,',
+    esc('— SOFTWARE REPAIR — no purchase needed, in-house fix (' + swRepairDevs.length + ') —') + ',,,',
+    esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
     ...categoryTableRows('Software Repair (try filesystem/driver fix first)', swRepairDevs),
     ',,,',
     ',,,',
