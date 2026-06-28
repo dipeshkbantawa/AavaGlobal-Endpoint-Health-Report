@@ -479,7 +479,7 @@ function parseMacReport(doc, bodyText, html, filename) {
     const chgM = bodyText.match(/(?:Current Charge|Charge)\s*\n?\s*(\d+)%/i);
     if (chgM) batteryCharge = safeInt(chgM[1]);
     const condM = bodyText.match(/Condition\s*\n?\s*(\w[\w\s]{0,20})/i);
-    if (condM) batteryStatus = condM[1].trim();
+    if (condM) batteryStatus = condM[1].trim().replace(/\s+/g, ' ');
     else {
       const bstM = bodyText.match(/(Charging|Discharging|Plugged In|On AC|Full)/i);
       if (bstM) batteryStatus = bstM[1];
@@ -1906,34 +1906,51 @@ function exportCSV() {
     return '"' + s.replace(/"/g, '""') + '"';
   }
 
-  // ── Summary block — Replace / Hardware Repair / Software Repair / Upgrade / Healthy ──
-  // Mirrors the in-app recommendation boxes so the CSV carries the same fleet-level
-  // action plan, not just raw per-device rows.
-  const replaceDevs = devices.filter(d => d.actionCategory === 'REPLACE');
-  const repairDevs  = devices.filter(d => d.actionCategory === 'REPAIR');
+  // ── Summary table — one row per device needing action, with the specific ──
+  // failing component and reason called out. Mirrors the in-app component
+  // plan/recommendation logic so the CSV stays consistent with the live view.
+  const replaceDevs  = devices.filter(d => d.actionCategory === 'REPLACE');
+  const repairDevs   = devices.filter(d => d.actionCategory === 'REPAIR');
   const hwRepairDevs = repairDevs.filter(d => d.repairType === 'HARDWARE' || d.repairType === 'BOTH');
   const swRepairDevs = repairDevs.filter(d => d.repairType === 'SOFTWARE' || d.repairType === 'BOTH');
-  const upgradeDevs = devices.filter(d => d.actionCategory === 'UPGRADE');
-  const healthyDevs = devices.filter(d => d.actionCategory === 'HEALTHY');
+  const upgradeDevs  = devices.filter(d => d.actionCategory === 'UPGRADE');
+  const healthyDevs  = devices.filter(d => d.actionCategory === 'HEALTHY');
 
-  function summaryLine(label, list) {
-    const names = list.map(d => d.pcName + (d.actionTriggers && d.actionTriggers.length ? ' (' + d.actionTriggers.join('; ') + ')' : '')).join(' | ');
-    return esc(label) + ',' + esc(list.length) + ',' + esc(names);
+  // Derive failing component(s) for a device from its action flags — same source
+  // of truth as the in-app Component Replacement & Upgrade Plan.
+  function failingComponents(d) {
+    const fl = d.actionFlags || {};
+    const comps = [];
+    if (fl.cpuEOL) comps.push('CPU');
+    if (fl.ramHighUsage) comps.push('RAM');
+    if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.diskErrorsLow || fl.highTemp || fl.slowStorageType || fl.storageSpaceLow) comps.push('Storage Drive');
+    if (fl.batteryCritical) comps.push('Battery');
+    return comps.length ? comps.join(' + ') : 'N/A';
+  }
+  function whyFailing(d) {
+    return (d.actionTriggers && d.actionTriggers.length) ? d.actionTriggers.join('; ') : 'No issues detected';
+  }
+
+  function categoryTableRows(categoryLabel, list) {
+    if (!list.length) return [esc(categoryLabel) + ',' + esc('—') + ',' + esc('No devices in this category') + ',' + esc('')];
+    return list.map((d, i) =>
+      esc(i === 0 ? categoryLabel : '') + ',' + esc(d.pcName) + ',' + esc(failingComponents(d)) + ',' + esc(whyFailing(d))
+    );
   }
 
   const summaryRows = [
-    esc('AAVA GLOBAL ENDPOINT HEALTH REPORT — DEVICE ACTION SUMMARY') + ',,',
-    esc('Generated') + ',' + esc(new Date().toLocaleString()) + ',',
-    esc('Total Devices') + ',' + esc(devices.length) + ',',
-    ',,',
-    esc('Category') + ',' + esc('Count') + ',' + esc('Devices (triggers in parentheses)'),
-    summaryLine('❌ Needs Replacement', replaceDevs),
-    summaryLine('🔩 Hardware Repair (physical part swap — no software fix exists)', hwRepairDevs),
-    summaryLine('💾 Software Repair (try filesystem/driver fix first)', swRepairDevs),
-    summaryLine('⬆️ Needs Upgrade (device otherwise viable)', upgradeDevs),
-    summaryLine('✅ Healthy (no action required)', healthyDevs),
-    ',,',
-    esc('— DEVICE DETAIL —') + ',,'
+    esc('AAVA GLOBAL ENDPOINT HEALTH REPORT — DEVICE ACTION SUMMARY') + ',,,',
+    esc('Generated') + ',' + esc(new Date().toLocaleString()) + ',,',
+    esc('Total Devices') + ',' + esc(devices.length) + ',,',
+    ',,,',
+    esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
+    ...categoryTableRows('Needs Replacement', replaceDevs),
+    ...categoryTableRows('Hardware Repair (physical part swap — no software fix exists)', hwRepairDevs),
+    ...categoryTableRows('Software Repair (try filesystem/driver fix first)', swRepairDevs),
+    ...categoryTableRows('Needs Upgrade (device otherwise viable)', upgradeDevs),
+    ...categoryTableRows('Healthy (no action required)', healthyDevs),
+    ',,,',
+    esc('— DEVICE DETAIL —') + ',,,'
   ];
 
   const headers = [
