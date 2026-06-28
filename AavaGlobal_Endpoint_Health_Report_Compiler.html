@@ -1946,8 +1946,8 @@ function exportCSV() {
     esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
     ...categoryTableRows('Needs Replacement', replaceDevs),
     ...categoryTableRows('Hardware Repair (physical part swap — no software fix exists)', hwRepairDevs),
-    ...categoryTableRows('Software Repair (try filesystem/driver fix first)', swRepairDevs),
     ...categoryTableRows('Needs Upgrade (device otherwise viable)', upgradeDevs),
+    ...categoryTableRows('Software Repair (try filesystem/driver fix first)', swRepairDevs),
     ...categoryTableRows('Healthy (no action required)', healthyDevs),
     ',,,',
     esc('— DEVICE DETAIL —') + ',,,'
