@@ -1917,11 +1917,14 @@ function exportCSV() {
   const healthyDevs  = devices.filter(d => d.actionCategory === 'HEALTHY');
 
   // Derive failing component(s) for a device from its action flags — same source
-  // of truth as the in-app Component Replacement & Upgrade Plan.
+  // of truth as the in-app Component Replacement & Upgrade Plan. A device needing
+  // full Replacement is reported simply as 'Device Replacement' — once the whole
+  // device is being swapped, breaking out which individual parts also failed on
+  // it adds noise without being separately actionable.
   function failingComponents(d) {
+    if (d.actionCategory === 'REPLACE') return 'Device Replacement';
     const fl = d.actionFlags || {};
     const comps = [];
-    if (fl.cpuEOL) comps.push('CPU');
     if (fl.ramHighUsage) comps.push('RAM');
     if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.diskErrorsLow || fl.highTemp || fl.slowStorageType || fl.storageSpaceLow) comps.push('Storage Drive');
     if (fl.batteryCritical) comps.push('Battery');
@@ -1940,12 +1943,22 @@ function exportCSV() {
 
   const procurementDevs = replaceDevs.length + hwRepairDevs.length + upgradeDevs.length;
 
+  // Component counts for procurement — a device needing full Replacement counts
+  // ONLY toward Device Replacement, never toward RAM/Battery/Storage Drive, even
+  // if those components also show as failing on it (the whole device covers it).
+  const nonReplaceProcurementDevs = [...hwRepairDevs, ...upgradeDevs];
+  const ramCompCount     = nonReplaceProcurementDevs.filter(d => (d.actionFlags||{}).ramHighUsage).length;
+  const batteryCompCount = nonReplaceProcurementDevs.filter(d => (d.actionFlags||{}).batteryCritical).length;
+  const storageCompCount = nonReplaceProcurementDevs.filter(d => { const fl = d.actionFlags||{}; return fl.diskSmartCritical || fl.diskErrorsHigh || fl.diskErrorsLow || fl.highTemp || fl.slowStorageType || fl.storageSpaceLow; }).length;
+  const deviceReplacementCount = replaceDevs.length;
+
   const summaryRows = [
     esc('AAVA GLOBAL ENDPOINT HEALTH REPORT — DEVICE ACTION SUMMARY') + ',,,',
     esc('Generated') + ',' + esc(new Date().toLocaleString()) + ',,',
     esc('Total Devices') + ',' + esc(devices.length) + ',,',
     ',,,',
     esc('— NEEDS PROCUREMENT — parts or device purchase required (' + procurementDevs + ') —') + ',,,',
+    esc('RAM=' + ramCompCount) + ',' + esc('Battery=' + batteryCompCount) + ',' + esc('Storage Drive=' + storageCompCount) + ',' + esc('Device Replacement=' + deviceReplacementCount),
     esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
     ...categoryTableRows('Needs Replacement', replaceDevs),
     ...categoryTableRows('Hardware Repair (physical part swap — no software fix exists)', hwRepairDevs),
