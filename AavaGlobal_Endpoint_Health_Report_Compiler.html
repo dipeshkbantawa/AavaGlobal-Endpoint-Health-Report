@@ -2042,7 +2042,20 @@ function exportCSV() {
     esc((d.drives||[]).map(dr => dr.drive + ' ' + dr.free + 'GB free/' + dr.total + 'GB').join('; '))
   ].join(','));
 
-  const csv = [...summaryRows, headers.map(h => esc(h)).join(','), ...rows].join('\r\n');
+  // Trim trailing empty columns from short summary-section rows (title rows,
+  // separators, etc.) so the file stays minimally-wide per row rather than
+  // looking padded — repeats until nothing more can be stripped.
+  function trimTrailingEmpty(line) {
+    let prev;
+    do {
+      prev = line;
+      line = line.replace(/,""$/, '').replace(/,$/, '');
+    } while (line !== prev);
+    return line;
+  }
+
+  const csv = [...summaryRows.map(trimTrailingEmpty), headers.map(h => esc(h)).join(','), ...rows]
+    .join('\r\n');
 
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
   const link = document.createElement('a');
