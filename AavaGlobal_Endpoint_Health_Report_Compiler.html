@@ -2175,48 +2175,41 @@ function exportCSV() {
     return d.storageType || 'Unknown';
   }
 
-  const storageReplaceRows = compSubTable(
-    'Storage Drive — Replace (alongside device replacement)', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Action', 'Recommended Spec', 'Note'],
-    x => {
-      const d = x.device;
-      const form = d.isLaptop ? 'Laptop (M.2)' : 'Desktop (M.2 / 2.5")';
-      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(x.proc.apple ? 'Apple SSD — not user-replaceable' : 'Replace drive (device also EOL — include in device replacement order)'), esc(x.proc.spec), esc(x.proc.note)].join(',');
-    },
-    storageReplaceList
-  );
+  // ── Storage Drive — single unified table ─────────────────────────────────
+  // All storage-action devices (Replace / Hardware Repair / Software Repair /
+  // Upgrade) in one table with a consistent header across all rows.
+  const allStorageList = [
+    ...storageReplaceList.map(x => ({ ...x, bucket: 'replace' })),
+    ...storageHwRepairList.map(x => ({ ...x, bucket: 'hwRepair' })),
+    ...storageSwRepairList.map(x => ({ ...x, bucket: 'swRepair' })),
+    ...storageUpgradeList.map(x => ({ ...x, bucket: 'upgrade' })),
+  ];
 
-  const storageHwRepairRows = compSubTable(
-    'Storage Drive — Hardware Repair / Replacement (drive purchase required)', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Disk Errors', 'Action', 'Recommended Spec', 'Note'],
-    x => {
-      const d = x.device;
-      const form = d.isLaptop ? 'Laptop (M.2 NVMe)' : 'Desktop (M.2 NVMe / 2.5" SATA)';
-      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(d.diskErr||0), esc(x.proc.apple ? 'Apple SSD — refer to Apple Service' : 'Replace drive — hardware failure'), esc(x.proc.spec), esc(x.proc.note)].join(',');
-    },
-    storageHwRepairList
-  );
-
-  const storageSwRepairRows = compSubTable(
-    'Storage Drive — Software Repair (no purchase needed unless escalated)', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Disk Errors', 'Action', 'Escalation Spec if Errors Persist', 'Note'],
-    x => {
-      const d = x.device;
-      const form = d.isLaptop ? 'Laptop (M.2 NVMe)' : 'Desktop (M.2 NVMe / 2.5" SATA)';
-      const action = x.proc.apple ? 'Run First Aid in Disk Utility (macOS)' : 'Run chkdsk / reseat cable / update firmware';
-      const escalation = x.proc.apple ? 'Apple Authorised Service — not user-replaceable' : x.proc.spec;
-      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(d.diskErr||0), esc(action), esc(escalation), esc(x.proc.note)].join(',');
-    },
-    storageSwRepairList
-  );
-
-  const storageUpgradeRows = compSubTable(
-    'Storage Drive — Upgrade (performance / temp / space issue)', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Issue', 'Action', 'Recommended Spec', 'Note'],
+  const storageRows = compSubTable(
+    'Storage Drive', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Issue', 'Action', 'Recommended Spec', 'Note'],
     x => {
       const d = x.device;
       const fl = d.actionFlags || {};
       const form = d.isLaptop ? 'Laptop (M.2 NVMe)' : 'Desktop (M.2 NVMe / 2.5" SATA)';
-      const issue = fl.highTemp ? 'Drive temp >55°C — overheating' : fl.slowStorageType ? 'HDD with elevated disk queue — bottleneck' : fl.storageSpaceLow ? 'Storage ≥90% full' : 'Performance issue';
-      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(issue), esc(x.proc.apple ? 'Apple SSD — not user-replaceable' : 'Upgrade storage drive'), esc(x.proc.spec), esc(x.proc.note)].join(',');
+      const issue = x.bucket === 'replace'   ? 'CPU end-of-life — device to be replaced'
+                  : x.bucket === 'hwRepair'  ? (d.diskErr > 5 ? 'Disk errors >5 (' + d.diskErr + ') — drive failing' : 'SMART failure / drive failure predicted')
+                  : x.bucket === 'swRepair'  ? 'Disk errors (1-5) — try filesystem fix first; escalate if errors persist'
+                  : fl.highTemp              ? 'Drive temp >55°C — overheating'
+                  : fl.slowStorageType       ? 'HDD with elevated disk queue — bottleneck'
+                  : fl.storageSpaceLow       ? 'Storage ≥90% full'
+                  : 'Performance issue';
+      const action = x.proc.apple
+        ? (x.bucket === 'swRepair' ? 'Run First Aid in Disk Utility (macOS)' : 'Apple SSD — refer to Apple Authorised Service')
+        : x.bucket === 'replace'  ? 'Include with device replacement order'
+        : x.bucket === 'hwRepair' ? 'Replace drive immediately — hardware failure'
+        : x.bucket === 'swRepair' ? 'Run chkdsk / reseat cable / update firmware — purchase drive if errors persist'
+        : 'Upgrade storage drive';
+      const spec = x.proc.apple
+        ? (x.bucket === 'swRepair' ? 'Apple Authorised Service if escalated' : 'Not user-replaceable')
+        : x.proc.spec;
+      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(issue), esc(action), esc(spec), esc(x.proc.note)].join(',');
     },
-    storageUpgradeList
+    allStorageList
   );
 
   // ── Battery ────────────────────────────────────────────────────────────────
@@ -2232,10 +2225,7 @@ function exportCSV() {
     ...cpuRows,
     ...ramLaptopRows,
     ...ramDesktopRows,
-    ...storageReplaceRows,
-    ...storageHwRepairRows,
-    ...storageSwRepairRows,
-    ...storageUpgradeRows,
+    ...storageRows,
     ...batteryRows,
     ',,,',
     esc('— DEVICE DETAIL —') + ',,,'
