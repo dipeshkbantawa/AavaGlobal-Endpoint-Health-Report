@@ -2056,24 +2056,100 @@ function exportCSV() {
   const storageUpgradeDevs  = devices.filter(d => storageBucket(d) === 'upgrade');
   const batteryRepairDevs   = devices.filter(d => (d.actionFlags||{}).batteryCritical);
 
-  function compSection(label, sublabel, list) {
+  // Helper — one-row-per-device sub-table rows for a component block
+  function compSubTable(sectionTitle, colHeaders, rowFn, list) {
     if (!list.length) return [];
-    return [esc(sublabel) + ',' + esc(list.length) + ',' + esc(list.map(compDeviceLine).join(' | '))];
+    return [
+      ','.repeat(colHeaders.length - 1),  // blank separator
+      esc(sectionTitle) + ',' + esc(list.length + ' device(s)'),
+      colHeaders.map(h => esc(h)).join(','),
+      ...list.map(rowFn),
+    ];
   }
+
+  // ── CPU ──────────────────────────────────────────────────────────────────
+  const cpuRows = compSubTable(
+    'CPU — Replace', ['Device Name', 'Model', 'Current CPU', 'Action'],
+    d => [esc(d.pcName), esc(d.model||''), esc(d.cpu||''), esc('Replace device (CPU end-of-life)')].join(','),
+    cpuReplaceDevs
+  );
+
+  // ── RAM — Laptop SODIMM ───────────────────────────────────────────────────
+  const ramLaptopRows = compSubTable(
+    'RAM — Laptop SODIMM Upgrade', ['Device Name', 'Model', 'Current RAM', 'Action Required', 'Recommended Module'],
+    x => {
+      const d = x.device;
+      return [esc(d.pcName), esc(d.model||''), esc((d.ramTotal||0) + ' GB'), esc(x.proc.action), esc(x.proc.module)].join(',');
+    },
+    ramLaptopList
+  );
+
+  // ── RAM — Desktop DIMM ────────────────────────────────────────────────────
+  const ramDesktopRows = compSubTable(
+    'RAM — Desktop DIMM Upgrade', ['Device Name', 'Model', 'Current RAM', 'Action Required', 'Recommended Module'],
+    x => {
+      const d = x.device;
+      return [esc(d.pcName), esc(d.model||''), esc((d.ramTotal||0) + ' GB'), esc(x.proc.action), esc(x.proc.module)].join(',');
+    },
+    ramDesktopList
+  );
+
+  // ── Storage Drive — helper to detect current storage type per device ───────
+  function storageSpec(d) {
+    const st = (d.storageType || '').toUpperCase();
+    if (st.includes('NVME')) return 'NVMe SSD';
+    if (st.includes('HDD')) return 'HDD';
+    if (st.includes('SATA')) return 'SATA SSD';
+    if (st.includes('APPLE')) return 'Apple SSD (built-in)';
+    return d.storageType || 'Unknown';
+  }
+
+  const storageReplaceRows = compSubTable(
+    'Storage Drive — Replace (alongside device replacement)', ['Device Name', 'Model', 'Current Storage', 'Action', 'Recommended Spec'],
+    d => [esc(d.pcName), esc(d.model||''), esc(storageSpec(d)), esc('Replace drive (device also EOL)'), esc('NVMe SSD 512GB')].join(','),
+    storageReplaceDevs
+  );
+
+  const storageHwRepairRows = compSubTable(
+    'Storage Drive — Hardware Repair / Replacement', ['Device Name', 'Model', 'Current Storage', 'Disk Errors', 'Action', 'Recommended Spec'],
+    d => [esc(d.pcName), esc(d.model||''), esc(storageSpec(d)), esc(d.diskErr||0), esc('Replace drive — hardware failure'), esc('NVMe SSD 512GB')].join(','),
+    storageHwRepairDevs
+  );
+
+  const storageSwRepairRows = compSubTable(
+    'Storage Drive — Software Repair (no purchase needed unless escalated)', ['Device Name', 'Model', 'Current Storage', 'Disk Errors', 'Action', 'Escalation Spec'],
+    d => [esc(d.pcName), esc(d.model||''), esc(storageSpec(d)), esc(d.diskErr||0), esc('Run chkdsk / reseat cable / update firmware'), esc('NVMe SSD 512GB if errors persist')].join(','),
+    storageSwRepairDevs
+  );
+
+  const storageUpgradeRows = compSubTable(
+    'Storage Drive — Upgrade (HDD → NVMe recommended)', ['Device Name', 'Model', 'Current Storage', 'Issue', 'Action', 'Recommended Spec'],
+    d => {
+      const fl = d.actionFlags || {};
+      const issue = fl.highTemp ? 'Drive temp >55°C' : fl.slowStorageType ? 'HDD with elevated disk queue (slow)' : fl.storageSpaceLow ? 'Storage ≥90% full' : 'Performance issue';
+      return [esc(d.pcName), esc(d.model||''), esc(storageSpec(d)), esc(issue), esc('Upgrade storage drive'), esc('NVMe SSD 512GB')].join(',');
+    },
+    storageUpgradeDevs
+  );
+
+  // ── Battery ────────────────────────────────────────────────────────────────
+  const batteryRows = compSubTable(
+    'Battery — Hardware Repair (physical replacement)', ['Device Name', 'Model', 'Battery Health %', 'Battery Rating', 'Action'],
+    d => [esc(d.pcName), esc(d.model||''), esc(d.batteryHealthPct !== null ? d.batteryHealthPct + '%' : 'Unknown'), esc(d.batteryRating||''), esc('Replace battery — physical part swap')].join(','),
+    batteryRepairDevs
+  );
 
   const componentPlanRows = [
     ',,,',
     esc('— COMPONENT REPLACEMENT & UPGRADE PLAN — grouped by part —') + ',,,',
-    ',,,',
-    esc('Component') + ',' + esc('Count') + ',' + esc('Devices — reason'),
-    ...compSection('CPU', 'CPU — Replace', cpuReplaceDevs),
-    ...(ramLaptopList.length ? [esc('RAM — Upgrade (Laptop SODIMM)') + ',' + esc(ramLaptopModules + ' modules') + ',' + esc(ramLaptopList.map(compDeviceLineRAM).join(' | '))] : []),
-    ...(ramDesktopList.length ? [esc('RAM — Upgrade (Desktop DIMM)') + ',' + esc(ramDesktopModules + ' modules') + ',' + esc(ramDesktopList.map(compDeviceLineRAM).join(' | '))] : []),
-    ...compSection('Storage Drive', 'Storage Drive — Replace', storageReplaceDevs),
-    ...compSection('Storage Drive', 'Storage Drive — Hardware Repair', storageHwRepairDevs),
-    ...compSection('Storage Drive', 'Storage Drive — Software Repair', storageSwRepairDevs),
-    ...compSection('Storage Drive', 'Storage Drive — Upgrade', storageUpgradeDevs),
-    ...compSection('Battery', 'Battery — Hardware Repair', batteryRepairDevs),
+    ...cpuRows,
+    ...ramLaptopRows,
+    ...ramDesktopRows,
+    ...storageReplaceRows,
+    ...storageHwRepairRows,
+    ...storageSwRepairRows,
+    ...storageUpgradeRows,
+    ...batteryRows,
     ',,,',
     esc('— DEVICE DETAIL —') + ',,,'
   ];
