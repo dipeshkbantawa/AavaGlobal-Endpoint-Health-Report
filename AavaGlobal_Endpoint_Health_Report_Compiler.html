@@ -1991,8 +1991,61 @@ function exportCSV() {
     esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
     ...categoryTableRows('Healthy (no action required)', healthyDevs),
     ',,,',
+  ];
+
+  // ── Component Replacement & Upgrade Plan — grouped by PART (CPU/RAM/Storage/
+  // Battery), same grouping rules as the in-app Component Plan and the
+  // recommendation boxes: a Replace device's RAM/Storage doesn't get a separate
+  // line (the whole device covers it); RAM is split Laptop vs Desktop.
+  function compDeviceLine(d) {
+    return d.pcName + (d.actionTriggers && d.actionTriggers.length ? ' — ' + d.actionTriggers.join(', ') : '');
+  }
+  const cpuReplaceDevs = devices.filter(d => (d.actionFlags||{}).cpuEOL);
+  const ramLaptopDevs  = devices.filter(d => (d.actionFlags||{}).ramHighUsage && !(d.actionFlags||{}).cpuEOL && d.isLaptop);
+  const ramDesktopDevs = devices.filter(d => (d.actionFlags||{}).ramHighUsage && !(d.actionFlags||{}).cpuEOL && !d.isLaptop);
+  // Storage bucket is mutually exclusive per device — same priority order as the
+  // in-app Component Plan: Replace (CPU also EOL) > Hardware Repair > Software
+  // Repair > Upgrade. A device appears in exactly one of these four lists.
+  function storageBucket(d) {
+    const fl = d.actionFlags || {};
+    if (fl.cpuEOL) {
+      if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.highTemp || fl.slowStorageType) return 'replace';
+      if (fl.diskErrorsLow || fl.storageSpaceLow) return 'upgrade';
+      return null;
+    }
+    if (fl.diskSmartCritical || fl.diskErrorsHigh) return 'hwRepair';
+    if (fl.diskErrorsLow) return 'swRepair';
+    if (fl.highTemp || fl.slowStorageType || fl.storageSpaceLow) return 'upgrade';
+    return null;
+  }
+  const storageReplaceDevs  = devices.filter(d => storageBucket(d) === 'replace');
+  const storageHwRepairDevs = devices.filter(d => storageBucket(d) === 'hwRepair');
+  const storageSwRepairDevs = devices.filter(d => storageBucket(d) === 'swRepair');
+  const storageUpgradeDevs  = devices.filter(d => storageBucket(d) === 'upgrade');
+  const batteryRepairDevs   = devices.filter(d => (d.actionFlags||{}).batteryCritical);
+
+  function compSection(label, sublabel, list) {
+    if (!list.length) return [];
+    return [esc(sublabel) + ',' + esc(list.length) + ',' + esc(list.map(compDeviceLine).join(' | '))];
+  }
+
+  const componentPlanRows = [
+    ',,,',
+    esc('— COMPONENT REPLACEMENT & UPGRADE PLAN — grouped by part —') + ',,,',
+    ',,,',
+    esc('Component') + ',' + esc('Count') + ',' + esc('Devices — reason'),
+    ...compSection('CPU', 'CPU — Replace', cpuReplaceDevs),
+    ...compSection('RAM', 'RAM — Upgrade (Laptop)', ramLaptopDevs),
+    ...compSection('RAM', 'RAM — Upgrade (Desktop)', ramDesktopDevs),
+    ...compSection('Storage Drive', 'Storage Drive — Replace', storageReplaceDevs),
+    ...compSection('Storage Drive', 'Storage Drive — Hardware Repair', storageHwRepairDevs),
+    ...compSection('Storage Drive', 'Storage Drive — Software Repair', storageSwRepairDevs),
+    ...compSection('Storage Drive', 'Storage Drive — Upgrade', storageUpgradeDevs),
+    ...compSection('Battery', 'Battery — Hardware Repair', batteryRepairDevs),
+    ',,,',
     esc('— DEVICE DETAIL —') + ',,,'
   ];
+  summaryRows.push(...componentPlanRows);
 
   const headers = [
     'Device Name','Model','Operating System','CPU',
