@@ -1911,9 +1911,9 @@ function exportCSV() {
   // not text), wrap in quotes, escape internal quotes.
   function esc(v) {
     let s = (v === null || v === undefined) ? '' : String(v);
-    // Strip emoji & pictographic symbols (covers the ranges used throughout the
-    // app: ❌🔩💾⬆️✅🍎🪟💻🖥️⚠️ etc.) while leaving normal punctuation/letters intact.
-    s = s.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}\u{2300}-\u{23FF}\uFE0F]/gu, '').trim();
+    // Strip emoji & pictographic symbols (covers ranges used in the app: ❌🔩💾⬆️✅🍎🪟💻🖥️⚠️ etc.)
+    // while leaving standard text punctuation (→ ≥ ≤ ° — etc.) intact.
+    s = s.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2300}-\u{23FF}\uFE0F]/gu, '').trim();
     return '"' + s.replace(/"/g, '""') + '"';
   }
 
@@ -1954,18 +1954,46 @@ function exportCSV() {
 
   const procurementDevs = replaceDevs.length + hwRepairDevs.length + upgradeDevs.length;
 
-  // Component counts for procurement — a device needing full Replacement counts
-  // ONLY toward Device Replacement, never toward RAM/Battery/Storage Drive, even
-  // if those components also show as failing on it (the whole device covers it).
+  // ── RAM procurement logic ─────────────────────────────────────────────────
+  // MacBooks excluded: Apple Silicon unified memory is soldered and cannot be
+  // upgraded. Intel Macs are rare but still listed since their RAM is socketed.
+  // Rule: ~8GB installed → add 1× 8GB SODIMM/DIMM (reach 16GB).
+  //       ~16GB installed → replace with 2× 16GB (reach 32GB; remove old 2× 8GB).
+  // Form factor: isLaptop → SODIMM; desktop → DIMM.
+  function ramProcurement(d) {
+    if (!d.isLaptop && d.platform === 'macos') return null; // shouldn't happen but guard
+    if (d.platform === 'macos') {
+      // Check if Intel Mac (not Apple Silicon) — cpu contains 'Core' or 'Intel'
+      const isIntelMac = /intel|core/i.test(d.cpu || '');
+      if (!isIntelMac) return null; // Apple Silicon — soldered, skip
+    }
+    const installed = Math.round(d.ramTotal || 0);
+    const form = d.isLaptop ? 'SODIMM' : 'DIMM';
+    if (installed <= 8) {
+      return { qty: 1, module: '8GB ' + form, action: 'Add 1× 8GB ' + form + ' (current: ' + installed + 'GB → 16GB)' };
+    } else if (installed <= 16) {
+      return { qty: 2, module: '16GB ' + form, action: 'Replace 2× 8GB with 2× 16GB ' + form + ' (current: ' + installed + 'GB → 32GB)' };
+    }
+    return null; // already at 32GB+ — high usage is workload, not a RAM quantity issue
+  }
+
+  // Build per-device RAM procurement list (excluding Replace devices and MacBooks)
   const nonReplaceProcurementDevs = [...hwRepairDevs, ...upgradeDevs];
-  const ramLaptopCompCount  = nonReplaceProcurementDevs.filter(d => (d.actionFlags||{}).ramHighUsage && d.isLaptop).length;
-  const ramDesktopCompCount = nonReplaceProcurementDevs.filter(d => (d.actionFlags||{}).ramHighUsage && !d.isLaptop).length;
+  const ramProcList = nonReplaceProcurementDevs
+    .filter(d => (d.actionFlags||{}).ramHighUsage && d.platform !== 'macos')
+    .map(d => ({ device: d, proc: ramProcurement(d) }))
+    .filter(x => x.proc);
+
+  const ramLaptopList  = ramProcList.filter(x => x.device.isLaptop);
+  const ramDesktopList = ramProcList.filter(x => !x.device.isLaptop);
+
+  // Total module counts for the header summary row
+  const ramLaptopModules  = ramLaptopList.reduce((s, x) => s + x.proc.qty, 0);
+  const ramDesktopModules = ramDesktopList.reduce((s, x) => s + x.proc.qty, 0);
+
   const batteryCompCount = nonReplaceProcurementDevs.filter(d => (d.actionFlags||{}).batteryCritical).length;
   const storageCompCount = nonReplaceProcurementDevs.filter(d => { const fl = d.actionFlags||{}; return fl.diskSmartCritical || fl.diskErrorsHigh || fl.diskErrorsLow || fl.highTemp || fl.slowStorageType || fl.storageSpaceLow; }).length;
   const deviceReplacementCount = replaceDevs.length;
-  // UPS required: desktops with power-outage crashes recorded — counted across the
-  // whole fleet (any category) since a desktop needs a UPS regardless of whether
-  // it's also flagged for Replace/Repair/Upgrade for an unrelated reason.
   const upsRequiredCount = devices.filter(d => (d.actionFlags||{}).upsRequired).length;
 
   const summaryRows = [
@@ -1975,7 +2003,7 @@ function exportCSV() {
     ',,,',
     esc('— NEEDS PROCUREMENT — parts or device purchase required (' + procurementDevs + ') —') + ',,,',
     ',,,',
-    esc('RAM (Laptop)=' + ramLaptopCompCount) + ',' + esc('RAM (Desktop)=' + ramDesktopCompCount) + ',' + esc('Battery=' + batteryCompCount) + ',' + esc('Storage Drive=' + storageCompCount) + ',' + esc('Device Replacement=' + deviceReplacementCount) + ',' + esc('UPS Required=' + upsRequiredCount),
+    esc('RAM SODIMM (Laptop)=' + ramLaptopModules + ' modules') + ',' + esc('RAM DIMM (Desktop)=' + ramDesktopModules + ' modules') + ',' + esc('Battery=' + batteryCompCount) + ',' + esc('Storage Drive=' + storageCompCount) + ',' + esc('Device Replacement=' + deviceReplacementCount) + ',' + esc('UPS Required=' + upsRequiredCount),
     esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
     ...categoryTableRows('Needs Replacement', replaceDevs),
     ...categoryTableRows('Hardware Repair (physical part swap — no software fix exists)', hwRepairDevs),
@@ -2001,8 +2029,12 @@ function exportCSV() {
     return d.pcName + (d.actionTriggers && d.actionTriggers.length ? ' — ' + d.actionTriggers.join(', ') : '');
   }
   const cpuReplaceDevs = devices.filter(d => (d.actionFlags||{}).cpuEOL);
-  const ramLaptopDevs  = devices.filter(d => (d.actionFlags||{}).ramHighUsage && !(d.actionFlags||{}).cpuEOL && d.isLaptop);
-  const ramDesktopDevs = devices.filter(d => (d.actionFlags||{}).ramHighUsage && !(d.actionFlags||{}).cpuEOL && !d.isLaptop);
+  const ramLaptopDevs  = ramLaptopList.map(x => x.device);
+  const ramDesktopDevs = ramDesktopList.map(x => x.device);
+
+  function compDeviceLineRAM(x) {
+    return x.device.pcName + ' — ' + x.proc.action;
+  }
   // Storage bucket is mutually exclusive per device — same priority order as the
   // in-app Component Plan: Replace (CPU also EOL) > Hardware Repair > Software
   // Repair > Upgrade. A device appears in exactly one of these four lists.
@@ -2035,8 +2067,8 @@ function exportCSV() {
     ',,,',
     esc('Component') + ',' + esc('Count') + ',' + esc('Devices — reason'),
     ...compSection('CPU', 'CPU — Replace', cpuReplaceDevs),
-    ...compSection('RAM', 'RAM — Upgrade (Laptop)', ramLaptopDevs),
-    ...compSection('RAM', 'RAM — Upgrade (Desktop)', ramDesktopDevs),
+    ...(ramLaptopList.length ? [esc('RAM — Upgrade (Laptop SODIMM)') + ',' + esc(ramLaptopModules + ' modules') + ',' + esc(ramLaptopList.map(compDeviceLineRAM).join(' | '))] : []),
+    ...(ramDesktopList.length ? [esc('RAM — Upgrade (Desktop DIMM)') + ',' + esc(ramDesktopModules + ' modules') + ',' + esc(ramDesktopList.map(compDeviceLineRAM).join(' | '))] : []),
     ...compSection('Storage Drive', 'Storage Drive — Replace', storageReplaceDevs),
     ...compSection('Storage Drive', 'Storage Drive — Hardware Repair', storageHwRepairDevs),
     ...compSection('Storage Drive', 'Storage Drive — Software Repair', storageSwRepairDevs),
