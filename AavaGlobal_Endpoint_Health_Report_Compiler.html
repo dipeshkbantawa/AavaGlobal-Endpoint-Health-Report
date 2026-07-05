@@ -2015,7 +2015,40 @@ function exportCSV() {
   const ramDesktopModules = allRamDesktopList.reduce((s, x) => s + x.proc.qty, 0);
 
   const batteryCompCount = nonReplaceProcurementDevs.filter(d => (d.actionFlags||{}).batteryCritical).length;
-  const storageCompCount = nonReplaceProcurementDevs.filter(d => { const fl = d.actionFlags||{}; return fl.diskSmartCritical || fl.diskErrorsHigh || fl.diskErrorsLow || fl.highTemp || fl.slowStorageType || fl.storageSpaceLow; }).length;
+
+  // ── SSD procurement logic ─────────────────────────────────────────────────
+  // Recommended spec: always NVMe SSD, minimum 512GB regardless of current size.
+  // Size: ≤512GB current → recommend 512GB; >512GB current → round up to 1TB.
+  // Form factor: laptop → M.2 NVMe 2280; desktop → M.2 NVMe 2280 (modern standard;
+  // note: older desktops may need a 2.5" SATA adapter — verify chassis before ordering).
+  // Apple SSD: built-in, not user-replaceable — listed for info only (Software Repair
+  // escalation column shows "Not user-replaceable — refer to Apple Service").
+  function ssdProcurement(d) {
+    const st = (d.storageType || '').toUpperCase();
+    const isApple = st.includes('APPLE');
+    const drives = d.drives || [];
+    const maxDriveGB = drives.reduce((m, dr) => Math.max(m, dr.total || 0), 0);
+    const recommendedSize = maxDriveGB > 512 ? '1TB' : '512GB';
+    const form = d.isLaptop ? 'M.2 NVMe 2280' : 'M.2 NVMe 2280 (verify chassis; may need 2.5" SATA adapter for older desktops)';
+    if (isApple) return { spec: 'Apple SSD — built-in, not user-replaceable', note: 'Refer to Apple Authorised Service for drive replacement', apple: true };
+    return {
+      spec: recommendedSize + ' ' + form,
+      note: 'Current: ' + (maxDriveGB > 0 ? Math.round(maxDriveGB) + 'GB ' + (d.storageType||'') : 'unknown'),
+      apple: false
+    };
+  }
+
+  // Storage lists for procurement (Hardware Repair + Replace need actual drive purchase;
+  // Upgrade = performance/temp issue → drive replacement recommended).
+  // Software Repair → no purchase unless escalated, but spec listed for reference.
+  // MacBooks (Apple SSD) excluded from drive counts since they aren't user-replaceable.
+  // storageLaptopCount/storageDesktopCount computed after storageBucket lists are built below
+
+  // SSD drive counts — computed after storageBucket lists are built further below.
+  // These will be filled in before summaryRows is used.
+  let storageLaptopCount = 0;
+  let storageDesktopCount = 0;
+
   const deviceReplacementCount = replaceDevs.length;
   const upsRequiredCount = devices.filter(d => (d.actionFlags||{}).upsRequired).length;
 
@@ -2026,7 +2059,7 @@ function exportCSV() {
     ',,,',
     esc('— NEEDS PROCUREMENT — parts or device purchase required (' + procurementDevs + ') —') + ',,,',
     ',,,',
-    esc('RAM SODIMM (Laptop)=' + ramLaptopModules + ' modules') + ',' + esc('RAM DIMM (Desktop)=' + ramDesktopModules + ' modules') + ',' + esc('Battery=' + batteryCompCount) + ',' + esc('Storage Drive=' + storageCompCount) + ',' + esc('Device Replacement=' + deviceReplacementCount) + ',' + esc('UPS Required=' + upsRequiredCount),
+    esc('RAM SODIMM (Laptop)=' + ramLaptopModules + ' modules') + ',' + esc('RAM DIMM (Desktop)=' + ramDesktopModules + ' modules') + ',' + esc('SSD M.2 NVMe (Laptop)=' + storageLaptopCount + ' drives') + ',' + esc('SSD M.2 NVMe (Desktop)=' + storageDesktopCount + ' drives') + ',' + esc('Battery=' + batteryCompCount) + ',' + esc('Device Replacement=' + deviceReplacementCount) + ',' + esc('UPS Required=' + upsRequiredCount),
     esc('Category') + ',' + esc('Device Name') + ',' + esc('Failing Component') + ',' + esc('Why Failing'),
     ...categoryTableRows('Needs Replacement', replaceDevs),
     ...categoryTableRows('Hardware Repair (physical part swap — no software fix exists)', hwRepairDevs),
@@ -2078,6 +2111,18 @@ function exportCSV() {
   const storageHwRepairDevs = devices.filter(d => storageBucket(d) === 'hwRepair');
   const storageSwRepairDevs = devices.filter(d => storageBucket(d) === 'swRepair');
   const storageUpgradeDevs  = devices.filter(d => storageBucket(d) === 'upgrade');
+
+  // Build per-device SSD procurement lists using the recommended spec helper
+  const storageReplaceList  = storageReplaceDevs.map(d => ({ device: d, proc: ssdProcurement(d) }));
+  const storageHwRepairList = storageHwRepairDevs.map(d => ({ device: d, proc: ssdProcurement(d) }));
+  const storageSwRepairList = storageSwRepairDevs.map(d => ({ device: d, proc: ssdProcurement(d) }));
+  const storageUpgradeList  = storageUpgradeDevs.map(d => ({ device: d, proc: ssdProcurement(d) }));
+
+  // Compute actual drive counts now that lists are built (exclude Apple SSDs — not purchasable separately)
+  storageLaptopCount  = [...storageReplaceList, ...storageHwRepairList, ...storageUpgradeList].filter(x => x.device.isLaptop && !x.proc.apple).length;
+  storageDesktopCount = [...storageReplaceList, ...storageHwRepairList, ...storageUpgradeList].filter(x => !x.device.isLaptop && !x.proc.apple).length;
+  // Update the header count row now that we have the real storage counts
+  summaryRows[6] = esc('RAM SODIMM (Laptop)=' + ramLaptopModules + ' modules') + ',' + esc('RAM DIMM (Desktop)=' + ramDesktopModules + ' modules') + ',' + esc('SSD M.2 NVMe (Laptop)=' + storageLaptopCount + ' drives') + ',' + esc('SSD M.2 NVMe (Desktop)=' + storageDesktopCount + ' drives') + ',' + esc('Battery=' + batteryCompCount) + ',' + esc('Device Replacement=' + deviceReplacementCount) + ',' + esc('UPS Required=' + upsRequiredCount);
   const batteryRepairDevs   = devices.filter(d => (d.actionFlags||{}).batteryCritical);
 
   // Helper — one-row-per-device sub-table rows for a component block
@@ -2131,31 +2176,47 @@ function exportCSV() {
   }
 
   const storageReplaceRows = compSubTable(
-    'Storage Drive — Replace (alongside device replacement)', ['Device Name', 'Model', 'Current Storage', 'Action', 'Recommended Spec'],
-    d => [esc(d.pcName), esc(d.model||''), esc(storageSpec(d)), esc('Replace drive (device also EOL)'), esc('NVMe SSD 512GB')].join(','),
-    storageReplaceDevs
+    'Storage Drive — Replace (alongside device replacement)', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Action', 'Recommended Spec', 'Note'],
+    x => {
+      const d = x.device;
+      const form = d.isLaptop ? 'Laptop (M.2)' : 'Desktop (M.2 / 2.5")';
+      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(x.proc.apple ? 'Apple SSD — not user-replaceable' : 'Replace drive (device also EOL — include in device replacement order)'), esc(x.proc.spec), esc(x.proc.note)].join(',');
+    },
+    storageReplaceList
   );
 
   const storageHwRepairRows = compSubTable(
-    'Storage Drive — Hardware Repair / Replacement', ['Device Name', 'Model', 'Current Storage', 'Disk Errors', 'Action', 'Recommended Spec'],
-    d => [esc(d.pcName), esc(d.model||''), esc(storageSpec(d)), esc(d.diskErr||0), esc('Replace drive — hardware failure'), esc('NVMe SSD 512GB')].join(','),
-    storageHwRepairDevs
+    'Storage Drive — Hardware Repair / Replacement (drive purchase required)', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Disk Errors', 'Action', 'Recommended Spec', 'Note'],
+    x => {
+      const d = x.device;
+      const form = d.isLaptop ? 'Laptop (M.2 NVMe)' : 'Desktop (M.2 NVMe / 2.5" SATA)';
+      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(d.diskErr||0), esc(x.proc.apple ? 'Apple SSD — refer to Apple Service' : 'Replace drive — hardware failure'), esc(x.proc.spec), esc(x.proc.note)].join(',');
+    },
+    storageHwRepairList
   );
 
   const storageSwRepairRows = compSubTable(
-    'Storage Drive — Software Repair (no purchase needed unless escalated)', ['Device Name', 'Model', 'Current Storage', 'Disk Errors', 'Action', 'Escalation Spec'],
-    d => [esc(d.pcName), esc(d.model||''), esc(storageSpec(d)), esc(d.diskErr||0), esc('Run chkdsk / reseat cable / update firmware'), esc('NVMe SSD 512GB if errors persist')].join(','),
-    storageSwRepairDevs
+    'Storage Drive — Software Repair (no purchase needed unless escalated)', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Disk Errors', 'Action', 'Escalation Spec if Errors Persist', 'Note'],
+    x => {
+      const d = x.device;
+      const form = d.isLaptop ? 'Laptop (M.2 NVMe)' : 'Desktop (M.2 NVMe / 2.5" SATA)';
+      const action = x.proc.apple ? 'Run First Aid in Disk Utility (macOS)' : 'Run chkdsk / reseat cable / update firmware';
+      const escalation = x.proc.apple ? 'Apple Authorised Service — not user-replaceable' : x.proc.spec;
+      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(d.diskErr||0), esc(action), esc(escalation), esc(x.proc.note)].join(',');
+    },
+    storageSwRepairList
   );
 
   const storageUpgradeRows = compSubTable(
-    'Storage Drive — Upgrade (HDD → NVMe recommended)', ['Device Name', 'Model', 'Current Storage', 'Issue', 'Action', 'Recommended Spec'],
-    d => {
+    'Storage Drive — Upgrade (performance / temp / space issue)', ['Device Name', 'Model', 'Form Factor', 'Current Storage', 'Issue', 'Action', 'Recommended Spec', 'Note'],
+    x => {
+      const d = x.device;
       const fl = d.actionFlags || {};
-      const issue = fl.highTemp ? 'Drive temp >55°C' : fl.slowStorageType ? 'HDD with elevated disk queue (slow)' : fl.storageSpaceLow ? 'Storage ≥90% full' : 'Performance issue';
-      return [esc(d.pcName), esc(d.model||''), esc(storageSpec(d)), esc(issue), esc('Upgrade storage drive'), esc('NVMe SSD 512GB')].join(',');
+      const form = d.isLaptop ? 'Laptop (M.2 NVMe)' : 'Desktop (M.2 NVMe / 2.5" SATA)';
+      const issue = fl.highTemp ? 'Drive temp >55°C — overheating' : fl.slowStorageType ? 'HDD with elevated disk queue — bottleneck' : fl.storageSpaceLow ? 'Storage ≥90% full' : 'Performance issue';
+      return [esc(d.pcName), esc(d.model||''), esc(form), esc(storageSpec(d)), esc(issue), esc(x.proc.apple ? 'Apple SSD — not user-replaceable' : 'Upgrade storage drive'), esc(x.proc.spec), esc(x.proc.note)].join(',');
     },
-    storageUpgradeDevs
+    storageUpgradeList
   );
 
   // ── Battery ────────────────────────────────────────────────────────────────
