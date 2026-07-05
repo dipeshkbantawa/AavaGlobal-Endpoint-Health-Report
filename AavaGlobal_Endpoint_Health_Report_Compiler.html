@@ -1285,9 +1285,16 @@ function classifyDeviceAction(d) {
     }
   }
 
+  // Low-utilisation CPU-EOL RAM upgrade flag — management decision to retain EOL
+  // devices that are barely using their CPU (<50% average). These devices stay
+  // classified as REPLACE (CPU is still obsolete) but RAM upgrade is re-added as
+  // a secondary recommendation: upgrading RAM improves day-to-day usability and
+  // extends the practical life of the device until a budget cycle allows replacement.
+  const lowCpuEolRamUpgrade = cpuEOL && ramHighUsage && (d.cpuPct || 0) < 50;
+
   return {
     category, triggers, isCriticalStack, repairType,
-    flags: { cpuEOL, ramHighUsage, diskSmartCritical, diskErrorsHigh, highTemp, diskErrorsLow, slowStorageType, storageSpaceLow, batteryCritical, upsRequired },
+    flags: { cpuEOL, ramHighUsage, diskSmartCritical, diskErrorsHigh, highTemp, diskErrorsLow, slowStorageType, storageSpaceLow, batteryCritical, upsRequired, lowCpuEolRamUpgrade },
     maxDiskUsagePct
   };
 }
@@ -1484,8 +1491,12 @@ function buildFleetReport() {
 
   const recs = [];
   if (replaceDevs.length) {
+    const eolLowCpuRamDevs = replaceDevs.filter(d => (d.actionFlags||{}).lowCpuEolRamUpgrade);
+    const ramNote = eolLowCpuRamDevs.length
+      ? `<div style="margin-top:8px;padding:8px 10px;background:#fff3cd;border-left:3px solid #e67e22;border-radius:0 6px 6px 0;font-size:12px"><b>💾 RAM Upgrade Recommended (${eolLowCpuRamDevs.length} device(s)):</b> The following EOL devices have CPU usage below 50% — management has decided to retain them. RAM upgrade will improve day-to-day usability until budget allows replacement: <b>${eolLowCpuRamDevs.map(d => d.pcName).join(', ')}</b></div>`
+      : '';
     recs.push({ cls:'red', icon:'❌', title:`Needs Replacement — ${replaceDevs.length} Device(s)`,
-      body: `Cannot be resolved by repair or upgrade alone — procure replacements.<br>` + replaceDevs.map(deviceLine).join('<br>') });
+      body: `Cannot be resolved by repair or upgrade alone — procure replacements.<br>` + replaceDevs.map(deviceLine).join('<br>') + ramNote });
   }
   const softRepairDevs = repairDevs.filter(d => d.repairType === 'SOFTWARE' || d.repairType === 'BOTH');
   const hardRepairDevs = repairDevs.filter(d => d.repairType === 'HARDWARE' || d.repairType === 'BOTH');
@@ -1517,6 +1528,7 @@ function buildFleetReport() {
     const parts = {};
     if (fl.cpuEOL) parts.CPU = 'Replace';
     if (fl.ramHighUsage && !fl.cpuEOL) parts.RAM = 'Upgrade';
+    else if (fl.lowCpuEolRamUpgrade) parts.RAM = 'Upgrade (EOL device — low CPU use, extend life)';
     if (fl.cpuEOL) {
       // Whole device already Replace via CPU — storage issues ride along as Replace too.
       if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.highTemp || fl.slowStorageType) parts.Storage = 'Replace';
@@ -1540,7 +1552,7 @@ function buildFleetReport() {
   deviceComponentMap.forEach(({ device, parts }) => {
     if (parts.CPU === 'Replace') compGroups.cpu.replace.push(device.pcName);
     if (parts.RAM === 'Replace') compGroups.ram.replace.push(device.pcName);
-    else if (parts.RAM === 'Upgrade') (device.isLaptop ? compGroups.ram.upgradeLaptop : compGroups.ram.upgradeDesktop).push(device.pcName);
+    else if (parts.RAM && parts.RAM.startsWith('Upgrade')) (device.isLaptop ? compGroups.ram.upgradeLaptop : compGroups.ram.upgradeDesktop).push(device.pcName);
     if (parts.Storage === 'Replace') compGroups.storage.replace.push(device.pcName);
     else if (parts.Storage === 'Repair-Hardware') compGroups.storage.repairHw.push(device.pcName);
     else if (parts.Storage === 'Repair-Software') compGroups.storage.repairSw.push(device.pcName);
@@ -1780,7 +1792,7 @@ function buildDeviceDetail(d) {
         ${row(!flags.cpuEOL, 'CPU: ' + cpuGenLabel + (flags.cpuEOL ? ' — ' + cpuFloorLabel + ' → End of Life (Replace)' : ' — above floor'), '#e74c3c')}
         ${d.platform === 'macos'
           ? row(true, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used — not assessed for MacBooks (unified memory)', '#e74c3c')
-          : row(!flags.ramHighUsage, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramHighUsage ? ' — ≥85% used → Upgrade' : ' — healthy headroom'), '#d9822b')}
+          : row(!flags.ramHighUsage, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramHighUsage ? (flags.lowCpuEolRamUpgrade ? ' — ≥85% used, EOL device (CPU <50%) → Upgrade RAM to extend life' : ' — ≥85% used → Upgrade') : ' — healthy headroom'), '#d9822b')}
         ${row(!flags.diskSmartCritical, 'Storage SMART: ' + (d.smartOverall||'Unknown') + (flags.diskSmartCritical ? (flags.cpuEOL ? ' — Failed/Predicted → Critical' : ' — Failed/Predicted → Hardware Repair') : ' — healthy'), '#e74c3c')}
         ${row(!flags.diskErrorsHigh, 'Disk Errors (30d): ' + (d.diskErr||0) + (flags.diskErrorsHigh ? (flags.cpuEOL ? ' — >5 → Critical' : ' — >5 → Hardware Repair') : (flags.diskErrorsLow ? ' — 1-5 → Software Repair' : ' — none')), flags.diskErrorsHigh ? '#e74c3c' : '#e67e22')}
         ${row(!flags.highTemp, 'Max Drive Temp: ' + (d.smartTempMax!==null?d.smartTempMax+'°C':'—') + (flags.highTemp ? (flags.cpuEOL ? ' — >55°C → Critical' : ' — >55°C → Upgrade') : ' — within range'), '#e74c3c')}
@@ -1977,19 +1989,30 @@ function exportCSV() {
     return null; // already at 32GB+ — high usage is workload, not a RAM quantity issue
   }
 
-  // Build per-device RAM procurement list (excluding Replace devices and MacBooks)
+  // Build per-device RAM procurement list (excluding Replace devices and MacBooks,
+  // EXCEPT EOL devices with low CPU usage — management decision to retain those,
+  // so RAM upgrade is re-added as a practical life-extension measure).
   const nonReplaceProcurementDevs = [...hwRepairDevs, ...upgradeDevs];
   const ramProcList = nonReplaceProcurementDevs
     .filter(d => (d.actionFlags||{}).ramHighUsage && d.platform !== 'macos')
-    .map(d => ({ device: d, proc: ramProcurement(d) }))
+    .map(d => ({ device: d, proc: ramProcurement(d), eolRetained: false }))
     .filter(x => x.proc);
 
+  // EOL devices re-added: low CPU usage → management keeping them running
+  const eolRamProcList = replaceDevs
+    .filter(d => (d.actionFlags||{}).lowCpuEolRamUpgrade && d.platform !== 'macos')
+    .map(d => ({ device: d, proc: ramProcurement(d), eolRetained: true }))
+    .filter(x => x.proc);
+
+  const allRamLaptopList  = [...ramProcList, ...eolRamProcList].filter(x => x.device.isLaptop);
+  const allRamDesktopList = [...ramProcList, ...eolRamProcList].filter(x => !x.device.isLaptop);
+  // Keep separate refs for backward compat with component plan section
   const ramLaptopList  = ramProcList.filter(x => x.device.isLaptop);
   const ramDesktopList = ramProcList.filter(x => !x.device.isLaptop);
 
-  // Total module counts for the header summary row
-  const ramLaptopModules  = ramLaptopList.reduce((s, x) => s + x.proc.qty, 0);
-  const ramDesktopModules = ramDesktopList.reduce((s, x) => s + x.proc.qty, 0);
+  // Total module counts for the header summary row — includes EOL-retained devices
+  const ramLaptopModules  = allRamLaptopList.reduce((s, x) => s + x.proc.qty, 0);
+  const ramDesktopModules = allRamDesktopList.reduce((s, x) => s + x.proc.qty, 0);
 
   const batteryCompCount = nonReplaceProcurementDevs.filter(d => (d.actionFlags||{}).batteryCritical).length;
   const storageCompCount = nonReplaceProcurementDevs.filter(d => { const fl = d.actionFlags||{}; return fl.diskSmartCritical || fl.diskErrorsHigh || fl.diskErrorsLow || fl.highTemp || fl.slowStorageType || fl.storageSpaceLow; }).length;
@@ -2033,7 +2056,8 @@ function exportCSV() {
   const ramDesktopDevs = ramDesktopList.map(x => x.device);
 
   function compDeviceLineRAM(x) {
-    return x.device.pcName + ' — ' + x.proc.action;
+    const eolNote = x.eolRetained ? ' [EOL device — retained by management, low CPU usage]' : '';
+    return x.device.pcName + ' — ' + x.proc.action + eolNote;
   }
   // Storage bucket is mutually exclusive per device — same priority order as the
   // in-app Component Plan: Replace (CPU also EOL) > Hardware Repair > Software
@@ -2076,22 +2100,24 @@ function exportCSV() {
 
   // ── RAM — Laptop SODIMM ───────────────────────────────────────────────────
   const ramLaptopRows = compSubTable(
-    'RAM — Laptop SODIMM Upgrade', ['Device Name', 'Model', 'Current RAM', 'Action Required', 'Recommended Module'],
+    'RAM — Laptop SODIMM Upgrade', ['Device Name', 'Model', 'Current RAM', 'Action Required', 'Recommended Module', 'Note'],
     x => {
       const d = x.device;
-      return [esc(d.pcName), esc(d.model||''), esc((d.ramTotal||0) + ' GB'), esc(x.proc.action), esc(x.proc.module)].join(',');
+      const note = x.eolRetained ? 'EOL CPU device — retained by management (CPU <50% usage); RAM upgrade extends useful life' : '';
+      return [esc(d.pcName), esc(d.model||''), esc((d.ramTotal||0) + ' GB'), esc(x.proc.action), esc(x.proc.module), esc(note)].join(',');
     },
-    ramLaptopList
+    allRamLaptopList
   );
 
   // ── RAM — Desktop DIMM ────────────────────────────────────────────────────
   const ramDesktopRows = compSubTable(
-    'RAM — Desktop DIMM Upgrade', ['Device Name', 'Model', 'Current RAM', 'Action Required', 'Recommended Module'],
+    'RAM — Desktop DIMM Upgrade', ['Device Name', 'Model', 'Current RAM', 'Action Required', 'Recommended Module', 'Note'],
     x => {
       const d = x.device;
-      return [esc(d.pcName), esc(d.model||''), esc((d.ramTotal||0) + ' GB'), esc(x.proc.action), esc(x.proc.module)].join(',');
+      const note = x.eolRetained ? 'EOL CPU device — retained by management (CPU <50% usage); RAM upgrade extends useful life' : '';
+      return [esc(d.pcName), esc(d.model||''), esc((d.ramTotal||0) + ' GB'), esc(x.proc.action), esc(x.proc.module), esc(note)].join(',');
     },
-    ramDesktopList
+    allRamDesktopList
   );
 
   // ── Storage Drive — helper to detect current storage type per device ───────
@@ -2444,7 +2470,7 @@ function snapshotHTML() {
             + row2(!flags.cpuEOL, 'CPU: ' + cpuGenLabel + (flags.cpuEOL ? ' \u2014 ' + cpuFloorLabel + ' \u2192 End of Life (Replace)' : ' \u2014 above floor'), '#e74c3c')
             + (d.platform === 'macos'
                 ? row2(true, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used \u2014 not assessed for MacBooks (unified memory)', '#e74c3c')
-                : row2(!flags.ramHighUsage, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramHighUsage ? ' \u2014 \u226585% used \u2192 Upgrade' : ' \u2014 healthy headroom'), '#d9822b'))
+                : row2(!flags.ramHighUsage, 'RAM Utilisation: ' + (d.ramUsedPct||0) + '% used' + (flags.ramHighUsage ? (flags.lowCpuEolRamUpgrade ? ' \u2014 \u226585% used, EOL device (CPU <50%) \u2192 Upgrade RAM to extend life' : ' \u2014 \u226585% used \u2192 Upgrade') : ' \u2014 healthy headroom'), '#d9822b'))
             + row2(!flags.diskSmartCritical, 'Storage SMART: ' + (d.smartOverall||'Unknown') + (flags.diskSmartCritical ? (flags.cpuEOL ? ' \u2014 Failed/Predicted \u2192 Critical' : ' \u2014 Failed/Predicted \u2192 Hardware Repair') : ' \u2014 healthy'), '#e74c3c')
             + row2(!flags.diskErrorsHigh, 'Disk Errors (30d): ' + (d.diskErr||0) + (flags.diskErrorsHigh ? (flags.cpuEOL ? ' \u2014 >5 \u2192 Critical' : ' \u2014 >5 \u2192 Hardware Repair') : (flags.diskErrorsLow ? ' \u2014 1-5 \u2192 Software Repair' : ' \u2014 none')), flags.diskErrorsHigh ? '#e74c3c' : '#e67e22')
             + row2(!flags.highTemp, 'Max Drive Temp: ' + (d.smartTempMax!==null?d.smartTempMax+'\u00B0C':'\u2014') + (flags.highTemp ? (flags.cpuEOL ? ' \u2014 >55\u00B0C \u2192 Critical' : ' \u2014 >55\u00B0C \u2192 Upgrade') : ' \u2014 within range'), '#e74c3c')
@@ -2518,6 +2544,7 @@ function snapshotHTML() {
     var parts = {};
     if (fl.cpuEOL) parts.CPU = 'Replace';
     if (fl.ramHighUsage && !fl.cpuEOL) parts.RAM = 'Upgrade';
+    else if (fl.lowCpuEolRamUpgrade) parts.RAM = 'Upgrade (EOL device — low CPU use, extend life)';
     if (fl.cpuEOL) {
       if (fl.diskSmartCritical || fl.diskErrorsHigh || fl.highTemp || fl.slowStorageType) parts.Storage = 'Replace';
       else if (fl.diskErrorsLow || fl.storageSpaceLow) parts.Storage = 'Upgrade';
@@ -2540,7 +2567,7 @@ function snapshotHTML() {
     var d = entry.device, parts = entry.parts;
     if (parts.CPU === 'Replace') compGroups2.cpu.replace.push(d.pcName);
     if (parts.RAM === 'Replace') compGroups2.ram.replace.push(d.pcName);
-    else if (parts.RAM === 'Upgrade') (d.isLaptop ? compGroups2.ram.upgradeLaptop : compGroups2.ram.upgradeDesktop).push(d.pcName);
+    else if (parts.RAM && parts.RAM.startsWith('Upgrade')) (d.isLaptop ? compGroups2.ram.upgradeLaptop : compGroups2.ram.upgradeDesktop).push(d.pcName);
     if (parts.Storage === 'Replace') compGroups2.storage.replace.push(d.pcName);
     else if (parts.Storage === 'Repair-Hardware') compGroups2.storage.repairHw.push(d.pcName);
     else if (parts.Storage === 'Repair-Software') compGroups2.storage.repairSw.push(d.pcName);
